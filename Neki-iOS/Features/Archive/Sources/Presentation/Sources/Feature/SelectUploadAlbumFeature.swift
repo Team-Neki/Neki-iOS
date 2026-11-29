@@ -17,14 +17,18 @@ struct SelectUploadAlbumFeature {
     @ObservableState
     struct State {
         let pendingUploadImages: [ImageUploadEntity]
+        /// 사진을 등록할 때 함께 보내는 등록 방식입니다. 사진 업로드 이벤트의 방식 값에도 씁니다.
+        /// QR로 가져온 사진은 `.qr`, 갤러리·공유에서 고른 사진은 `.direct`(기본값)입니다.
+        let uploadMethod: PhotoUploadMethod
         var viewMode: ViewMode
         var isLoading: Bool
         var appGroupID: String?
         
         var albumSelection: AlbumSelectionFeature.State?
         
-        init(pendingUploadImages: [ImageUploadEntity], appGroupID: String? = nil, viewMode: ViewMode = .prompt, isLoading: Bool = false) {
+        init(pendingUploadImages: [ImageUploadEntity], uploadMethod: PhotoUploadMethod = .direct, appGroupID: String? = nil, viewMode: ViewMode = .prompt, isLoading: Bool = false) {
             self.pendingUploadImages = pendingUploadImages
+            self.uploadMethod = uploadMethod
             self.viewMode = viewMode
             self.isLoading = isLoading
             self.appGroupID = appGroupID
@@ -91,11 +95,11 @@ struct SelectUploadAlbumFeature {
                 return .none
                 
             case let .executeUpload(albumId):
-                return .run { [entities = state.pendingUploadImages] send in
+                return .run { [entities = state.pendingUploadImages, uploadMethod = state.uploadMethod] send in
                     await send(.uploadResponse(
                         Result {
                             let mediaIds = try await imageUploadClient.upload(entities, .photoBooth)
-                            let uploads = mediaIds.map { (mediaID: $0, memo: String?.none, uploadMethod: PhotoUploadMethod.direct) }
+                            let uploads = mediaIds.map { (mediaID: $0, memo: String?.none, uploadMethod: uploadMethod) }
                             try await archiveClient.registerPhotos(folderId: albumId, uploads: uploads, favorite: false)
                             return albumId
                         }
@@ -105,8 +109,9 @@ struct SelectUploadAlbumFeature {
             case let .uploadResponse(.success(albumId)):
                 state.isLoading = false
                 let count = state.pendingUploadImages.count
+                let method = state.uploadMethod
                 return .merge(
-                    .run { _ in await analyticsClient.logEvent(ArchiveAnalyticsEvent.photoUpload(method: .direct, count: count)) },
+                    .run { _ in await analyticsClient.logEvent(ArchiveAnalyticsEvent.photoUpload(method: method, count: count)) },
                     .send(.delegate(.uploadDidSuccess(albumId: albumId)))
                 )
                 

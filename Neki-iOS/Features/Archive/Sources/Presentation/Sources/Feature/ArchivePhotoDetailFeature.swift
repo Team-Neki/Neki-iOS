@@ -31,6 +31,8 @@ struct ArchivePhotoDetailFeature {
         var editingMemoText: String = ""
         
         var showDropDownMenu: Bool = false
+        /// 공유할 곳을 고르는 시트를 띄웠는지입니다.
+        var isShareSheetPresented: Bool = false
     }
     
     enum Action: BindableAction {
@@ -65,7 +67,9 @@ struct ArchivePhotoDetailFeature {
         case toggleDropDownMenu
         case closeDropDownMenu
         
-        case onTapShareToInstagramStory
+        case onTapShare
+        /// 공유 시트에서 공유할 곳을 골랐습니다.
+        case onTapShareTarget(PhotoShareTarget)
         case instagramShareResponse(Result<Bool, Error>)
         
         case delegate(Delegate)
@@ -259,16 +263,30 @@ struct ArchivePhotoDetailFeature {
                 guard ArchiveErrorFeedback.shouldPresent(for: error) else { return .none }
                 return .send(.delegate(.showToast(NekiToastItem("사진을 삭제하지 못했어요", style: .error))))
                 
-            case .onTapShareToInstagramStory:
-                state.showDropDownMenu = false
-                guard let url = state.currentItem?.imageURL else { return .none }
-                state.isLoading = true
+            case .onTapShare:
+                state.isShareSheetPresented = true
+                return .none
                 
-                return .run { send in
-                    await send(.instagramShareResponse(Result {
-                        let imageData = try await archiveMediaClient.fetchOriginalImageData(url: url)
-                        return try await archiveMediaClient.shareInstagramStory(imageData: imageData)
-                    }))
+            case let .onTapShareTarget(target):
+                // 시트가 닫히는 동안 한 번 더 눌려도 한 번만 공유합니다.
+                guard state.isShareSheetPresented else { return .none }
+                state.isShareSheetPresented = false
+                
+                switch target {
+                case .instagramStory:
+                    guard let url = state.currentItem?.imageURL else { return .none }
+                    state.isLoading = true
+                    
+                    return .run { send in
+                        await send(.instagramShareResponse(Result {
+                            let imageData = try await archiveMediaClient.fetchOriginalImageData(url: url)
+                            return try await archiveMediaClient.shareInstagramStory(imageData: imageData)
+                        }))
+                    }
+                    
+                case .kakaoTalk:
+                    // 카카오톡 공유는 공유 링크 발급 API를 붙이는 다음 단계에서 연결합니다. 지금은 시트만 닫습니다.
+                    return .none
                 }
                 
             case let .instagramShareResponse(.success(isShared)):

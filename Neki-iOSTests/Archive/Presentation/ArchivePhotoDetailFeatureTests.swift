@@ -67,6 +67,43 @@ struct ArchivePhotoDetailFeatureTests {
         #expect(events.value == [.photoMemoCreate])
         #expect(store.currentItem?.memo == "바꾼 메모")
     }
+
+    @Test("공유 버튼을 누르면 공유할 곳을 고르는 시트를 띄운다")
+    func onTapShare_presentsShareSheet() {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+
+        store.send(.onTapShare)
+
+        #expect(store.isShareSheetPresented)
+    }
+
+    @Test("카카오톡을 고르면 시트만 닫고 사진을 불러오거나 공유하지 않는다")
+    func onTapShareTarget_kakaoTalk_onlyClosesSheet() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.kakaoTalk)).finish()
+
+        #expect(store.isShareSheetPresented == false)
+        #expect(store.isLoading == false)
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.sharedImages.value.isEmpty)
+        #expect(spy.toasts.value.isEmpty)
+    }
+
+    @Test("공유 시트가 떠 있지 않을 때 들어온 선택은 공유하지 않는다")
+    func onTapShareTarget_withoutSheet_doesNotShare() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(store.isLoading == false)
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.sharedImages.value.isEmpty)
+    }
 }
 
 
@@ -109,6 +146,45 @@ private extension ArchivePhotoDetailFeatureTests {
             }
         }
     }
+
+    /// 공유할 사진 한 장을 보고 있는 사진 상세 스토어입니다.
+    ///
+    /// 원본 사진 받기와 인스타그램 스토리 넘기기는 실제 앱을 열지 않도록 대역으로 바꾸고, 부른 기록을 `spy`에 모읍니다.
+    /// 기능이 위임으로 올린 토스트도 기능 뒤에 붙인 리듀서가 `spy`에 모읍니다.
+    func makeShareStore(spy: ShareSpy) -> StoreOf<ArchivePhotoDetailFeature> {
+        Store(initialState: ArchivePhotoDetailFeature.State(
+            photos: [PhotoEntity(id: 1, imageURL: ShareSpy.photoURL, createdAt: Date(timeIntervalSince1970: 0), memo: "")],
+            currentItemID: 1,
+            folderId: nil
+        )) {
+            ArchivePhotoDetailFeature()
+            Reduce { _, action in
+                if case let .delegate(.showToast(item)) = action {
+                    spy.toasts.withValue { $0.append(item) }
+                }
+                return .none
+            }
+        } withDependencies: {
+            $0.archiveMediaClient.fetchOriginalImageData = { url in
+                spy.fetchedURLs.withValue { $0.append(url) }
+                return ShareSpy.imageData
+            }
+            $0.archiveMediaClient.shareInstagramStory = { imageData in
+                spy.sharedImages.withValue { $0.append(imageData) }
+                return true
+            }
+        }
+    }
 }
 
 private struct MemoSaveFailure: Error {}
+
+/// 공유 흐름에서 부른 대역과 띄운 토스트를 차례로 모읍니다.
+private struct ShareSpy {
+    static let photoURL = URL(string: "https://example.com/photo.jpg")!
+    static let imageData = Data([0x01, 0x02, 0x03])
+
+    let fetchedURLs = LockIsolated<[URL]>([])
+    let sharedImages = LockIsolated<[Data]>([])
+    let toasts = LockIsolated<[NekiToastItem]>([])
+}

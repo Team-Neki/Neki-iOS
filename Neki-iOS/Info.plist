@@ -46,6 +46,7 @@
 		<string>kakaomap</string>
 		<string>comgooglemaps</string>
 		<string>kakaokompassauth</string>
+		<string>kakaolink</string>
 	</array>
 	<key>NMFNcpKeyId</key>
 	<string>$(NAVER_MAPS_CLIENT_ID)</string>

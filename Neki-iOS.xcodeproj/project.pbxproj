@@ -14,6 +14,8 @@
 		5970335C2F2482E1000B8194 /* KakaoSDKCertCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5970335B2F2482E1000B8194 /* KakaoSDKCertCore */; };
 		5970335E2F2482E1000B8194 /* KakaoSDKCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 5970335D2F2482E1000B8194 /* KakaoSDKCommon */; };
 		597033602F2482E1000B8194 /* KakaoSDKUser in Frameworks */ = {isa = PBXBuildFile; productRef = 5970335F2F2482E1000B8194 /* KakaoSDKUser */; };
+		597033622F2482E1000B8194 /* KakaoSDKShare in Frameworks */ = {isa = PBXBuildFile; productRef = 597033612F2482E1000B8194 /* KakaoSDKShare */; };
+		597033642F2482E1000B8194 /* KakaoSDKTemplate in Frameworks */ = {isa = PBXBuildFile; productRef = 597033632F2482E1000B8194 /* KakaoSDKTemplate */; };
 		598D191E2F72BABF002662DF /* NekiShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 59235C4F2F64245A00198051 /* NekiShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		59D1D21B2F168EE800F50EB5 /* Kingfisher in Frameworks */ = {isa = PBXBuildFile; productRef = 59D1D21A2F168EE800F50EB5 /* Kingfisher */; };
 		6C0C1ACD2F6FD2E30037F650 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = 6C0C1ACC2F6FD2E30037F650 /* FirebaseCrashlytics */; };
@@ -154,6 +156,8 @@
 				592F345C2F0E1F1700802BB7 /* NMapsMap in Frameworks */,
 				597033582F2482E1000B8194 /* KakaoSDKAuth in Frameworks */,
 				5970335A2F2482E1000B8194 /* KakaoSDKCert in Frameworks */,
+				597033622F2482E1000B8194 /* KakaoSDKShare in Frameworks */,
+				597033642F2482E1000B8194 /* KakaoSDKTemplate in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -265,6 +269,8 @@
 				5970335B2F2482E1000B8194 /* KakaoSDKCertCore */,
 				5970335D2F2482E1000B8194 /* KakaoSDKCommon */,
 				5970335F2F2482E1000B8194 /* KakaoSDKUser */,
+				597033612F2482E1000B8194 /* KakaoSDKShare */,
+				597033632F2482E1000B8194 /* KakaoSDKTemplate */,
 				6C4D99E42F365E1700E93BF0 /* Lottie */,
 				6C0C1ACC2F6FD2E30037F650 /* FirebaseCrashlytics */,
 				6C0C1ACE2F6FD2E30037F650 /* FirebaseInstallations */,
@@ -1116,6 +1122,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 597033562F2482E1000B8194 /* XCRemoteSwiftPackageReference "kakao-ios-sdk" */;
 			productName = KakaoSDKUser;
+		};
+		597033612F2482E1000B8194 /* KakaoSDKShare */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 597033562F2482E1000B8194 /* XCRemoteSwiftPackageReference "kakao-ios-sdk" */;
+			productName = KakaoSDKShare;
+		};
+		597033632F2482E1000B8194 /* KakaoSDKTemplate */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 597033562F2482E1000B8194 /* XCRemoteSwiftPackageReference "kakao-ios-sdk" */;
+			productName = KakaoSDKTemplate;
 		};
 		59D1D21A2F168EE800F50EB5 /* Kingfisher */ = {
 			isa = XCSwiftPackageProductDependency;

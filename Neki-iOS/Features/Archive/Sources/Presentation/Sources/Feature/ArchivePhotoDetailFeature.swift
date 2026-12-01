@@ -10,6 +10,13 @@ import ComposableArchitecture
 
 @Reducer
 struct ArchivePhotoDetailFeature {
+    enum Constants {
+        /// 인스타그램이 설치되어 있지 않을 때 보내는 인스타그램 App Store 페이지입니다.
+        static let instagramAppStoreURL = URL(string: "https://apps.apple.com/kr/app/id389801252")
+        /// 공유에 실패했을 때 띄우는 문구입니다. 인스타그램·카카오톡 공유가 함께 씁니다.
+        static let shareFailureMessage = "공유하지 못했어요. 다시 시도해 주세요"
+    }
+    
     @ObservableState
     struct State {
         @Presents var imageTransform: ImageTransformFeature.State?
@@ -70,7 +77,7 @@ struct ArchivePhotoDetailFeature {
         case onTapShare
         /// 공유 시트에서 공유할 곳을 골랐습니다.
         case onTapShareTarget(PhotoShareTarget)
-        case instagramShareResponse(Result<Bool, Error>)
+        case instagramShareResponse(Result<InstagramStoryShareResult, Error>)
         
         case delegate(Delegate)
         enum Delegate {
@@ -78,11 +85,20 @@ struct ArchivePhotoDetailFeature {
         }
     }
     
+    /// 인스타그램 스토리로 사진을 넘긴 결과입니다.
+    enum InstagramStoryShareResult {
+        /// 인스타그램을 열어 사진을 넘겼습니다. 올렸는지 취소했는지는 알 수 없습니다.
+        case opened
+        /// 인스타그램이 설치되어 있지 않아 넘기지 못했습니다.
+        case appNotInstalled
+    }
+    
     @Dependency(\.dismiss) var dismiss
     @Dependency(\.archiveClient) var archiveClient
     @Dependency(\.imageDownloadClient) var imageDownloadClient
     @Dependency(\.analyticsClient) var analyticsClient
     @Dependency(\.archiveMediaClient) var archiveMediaClient
+    @Dependency(\.openURL) var openURL
     
     var body: some ReducerOf<Self> {
         BindingReducer()
@@ -274,13 +290,21 @@ struct ArchivePhotoDetailFeature {
                 
                 switch target {
                 case .instagramStory:
-                    guard let url = state.currentItem?.imageURL else { return .none }
+                    guard let url = state.currentItem?.imageURL else {
+                        return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                    }
                     state.isLoading = true
                     
                     return .run { send in
+                        // 원본을 받기 전에 확인해, 인스타그램이 없으면 기다리지 않고 바로 App Store로 보냅니다.
+                        guard await archiveMediaClient.canShareInstagramStory() else {
+                            await send(.instagramShareResponse(.success(.appNotInstalled)))
+                            return
+                        }
                         await send(.instagramShareResponse(Result {
                             let imageData = try await archiveMediaClient.fetchOriginalImageData(url: url)
-                            return try await archiveMediaClient.shareInstagramStory(imageData: imageData)
+                            try await archiveMediaClient.shareInstagramStory(imageData: imageData)
+                            return .opened
                         }))
                     }
                     
@@ -289,14 +313,25 @@ struct ArchivePhotoDetailFeature {
                     return .none
                 }
                 
-            case let .instagramShareResponse(.success(isShared)):
+            case .instagramShareResponse(.success(.opened)):
                 state.isLoading = false
-                guard isShared == false else { return .none }
-                return .send(.delegate(.showToast(NekiToastItem("인스타그램 앱이 설치되어 있지 않아요", style: .error))))
+                return .none
+                
+            case .instagramShareResponse(.success(.appNotInstalled)):
+                state.isLoading = false
+                guard let appStoreURL = Constants.instagramAppStoreURL else {
+                    return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                }
+                return .run { send in
+                    guard await openURL(appStoreURL) else {
+                        await send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                        return
+                    }
+                }
                 
             case .instagramShareResponse(.failure):
                 state.isLoading = false
-                return .send(.delegate(.showToast(NekiToastItem("이미지를 불러오지 못했어요", style: .error))))
+                return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
                 
             default:
                 return .none

@@ -38,10 +38,16 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
     }
 
     @MainActor
-    func shareInstagramStory(imageData: Data) async throws -> Bool {
-        guard let urlScheme = URL(string: "instagram-stories://share?source_application=Neki"),
+    func canShareInstagramStory() -> Bool {
+        guard let urlScheme = instagramStoryURL else { return false }
+        return UIApplication.shared.canOpenURL(urlScheme)
+    }
+
+    @MainActor
+    func shareInstagramStory(imageData: Data) async throws {
+        guard let urlScheme = instagramStoryURL,
               UIApplication.shared.canOpenURL(urlScheme)
-        else { return false }
+        else { throw ArchiveMediaError.instagramStoryUnavailable }
 
         let pasteboardItems: [[String: Any]] = [
             ["com.instagram.sharedSticker.backgroundImage": imageData]
@@ -50,13 +56,20 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
             pasteboardItems,
             options: [.expirationDate: now().addingTimeInterval(60 * 5)]
         )
-        await UIApplication.shared.open(urlScheme)
-        return true
+        guard await UIApplication.shared.open(urlScheme) else {
+            throw ArchiveMediaError.instagramStoryUnavailable
+        }
+    }
+
+    private var instagramStoryURL: URL? {
+        URL(string: "instagram-stories://share?source_application=Neki")
     }
 }
 
 private enum ArchiveMediaError: Error {
     case originalImageDataUnavailable
+    /// 인스타그램이 없거나 열지 못해 스토리로 넘기지 못했습니다.
+    case instagramStoryUnavailable
 }
 
 private enum ArchiveMediaRepositoryKey: DependencyKey {

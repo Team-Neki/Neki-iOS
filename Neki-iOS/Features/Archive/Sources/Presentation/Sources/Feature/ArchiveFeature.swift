@@ -71,7 +71,8 @@ struct ArchiveFeature {
         case albumTapped(AlbumItem)
         case afterUploadNavigateToAlbumDetail(AlbumItem)
         
-        case addPhotoFromQRScanner(imageID: Int)
+        /// QR로 받은 사진입니다. 갤러리처럼 앨범을 고를지 먼저 묻고, 고른 뒤에 올려 등록합니다.
+        case addPhotoFromQRScanner(image: ImageUploadEntity)
         
         case processUploadImages(entities: [ImageUploadEntity], appGroupID: String?)
         case uploadSharedImagesResponse(Result<[ImageUploadEntity], Error>, appGroupID: String?)
@@ -285,17 +286,9 @@ struct ArchiveFeature {
                 guard ArchiveErrorFeedback.shouldPresent(for: error) else { return .none }
                 return .send(.delegate(.showToast(NekiToastItem("업로드에 실패했어요", style: .error))))
                 
-            case let .addPhotoFromQRScanner(imageID):
-                return .run { send in
-                    try await archiveClient.registerPhotos(folderId: nil, uploads: [(imageID, nil, PhotoUploadMethod.qr)], favorite: false)
-                    async let tracking: Void = analyticsClient.logEvent(ArchiveAnalyticsEvent.photoUpload(method: .qr, count: 1))
-                    await send(.delegate(.showToast(NekiToastItem("이미지를 추가했어요", style: .success))))
-                    await send(.fetchPhotos)
-                    await tracking
-                } catch: { error, send in
-                    guard ArchiveErrorFeedback.shouldPresent(for: error) else { return }
-                    await send(.delegate(.showToast(NekiToastItem("사진 등록에 실패했어요", style: .error))))
-                }
+            case let .addPhotoFromQRScanner(image):
+                state.selectUploadAlbum = SelectUploadAlbumFeature.State(pendingUploadImages: [image], uploadMethod: .qr)
+                return .none
                 
             case let .cleanSharedImages(appGroupID):
                 return .run { send in

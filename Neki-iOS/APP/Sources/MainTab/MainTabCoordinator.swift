@@ -30,6 +30,8 @@ struct MainTabCoordinator {
         
         var isPhotoPickerPresented: Bool = false
         var pendingPresentation: PendingPresentation?
+        /// QR로 받은 사진입니다. QR 화면이 다 닫힌 뒤 보관함의 앨범 묻기 팝업에 넘깁니다.
+        var pendingQRImage: ImageUploadEntity?
         
         @Presents var destination: Destination.State?
         
@@ -89,6 +91,7 @@ struct MainTabCoordinator {
         case onTapQRScan
         case onTapGallery
         case uploadSelectionSheetDismissed
+        case qrScanCoverDismissed
         
         // Internal Actions
         case qrScannerPresented
@@ -276,10 +279,19 @@ struct MainTabCoordinator {
                 guard !entities.isEmpty else { return .none }
                 return .send(.archive(.root(.processUploadImages(entities: entities, appGroupID: nil))))
                 
-            case let .destination(.presented(.qrScan(.addPhotoFromQRScanner(imageID)))):
+            case let .destination(.presented(.qrScan(.addPhotoFromQRScanner(image)))):
+                // 같은 갱신에서 팝업까지 띄우면 QR 화면이 내려가지 않고 한 번에 사라집니다.
+                // 사진은 맡아 두었다가 QR 화면이 다 닫히면 팝업에 넘깁니다. 보관함은 지금 첫 화면으로 돌려 내려가는 QR 화면 아래로 보이게 합니다.
+                state.pendingQRImage = image
                 state.destination = nil
                 state.selectedTab = .archive
-                return .send(.archive(.root(.addPhotoFromQRScanner(imageID: imageID))))
+                state.archive.path.removeAll()
+                return .none
+                
+            case .qrScanCoverDismissed:
+                guard let image = state.pendingQRImage else { return .none }
+                state.pendingQRImage = nil
+                return .send(.archive(.root(.addPhotoFromQRScanner(image: image))))
                 
             case .destination(.presented(.qrScan(.addPhotoFromGalleryButtonTapped))):
                 state.destination = nil

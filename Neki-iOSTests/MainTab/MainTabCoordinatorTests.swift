@@ -110,6 +110,59 @@ struct MainTabCoordinatorTests {
         #expect(events.value.isEmpty)
     }
 
+    @Test(
+        "QR로 사진을 받으면 QR 화면이 다 닫힌 뒤 보관함 탭에서 앨범을 고를지 묻는다. 팝업을 닫으면 사진을 올리지도 등록하지도 않는다",
+        arguments: zip([NekiTab.archive, .pose], [["archiving_view"], []])
+    )
+    func qrScanImageReceived_asksForAlbumOnArchiveBeforeUploading(startTab: NekiTab, expectedEvents: [String]) async {
+        let events = LockIsolated<[String]>([])
+        let uploadCount = LockIsolated(0)
+        let registerCount = LockIsolated(0)
+        let image = ImageUploadEntity(data: Data([0x01]), format: .jpeg)
+        let store = makeStore(events: events) {
+            $0.selectedTab = startTab
+            $0.destination = .qrScan(QRCodeScanFeature.State(user: Self.user))
+        } dependencies: {
+            $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Data([0xFF, 0xD8, 0xFF, 0xD9])) }
+            $0.qrScannerClient.processImage = { _ in image }
+            $0.imageUploadClient.upload = { _, _ in
+                uploadCount.withValue { $0 += 1 }
+                return [1]
+            }
+            $0.archiveClient.registerPhotos = { _, _, _ in registerCount.withValue { $0 += 1 } }
+        }
+
+        let scan = store.send(.destination(.presented(.qrScan(.codeScanned("https://life4cut.example/qr")))))
+        await waitUntil("QR 화면이 닫히지 않았습니다.") { store.destination == nil }
+
+        // QR 화면이 내려가는 동안에는 팝업을 띄우지 않습니다.
+        #expect(store.selectedTab == .archive)
+        #expect(store.archive.root.selectUploadAlbum == nil)
+
+        let coverDismissed = store.send(.qrScanCoverDismissed)
+        await waitUntil("앨범 묻기 팝업이 뜨지 않았습니다.") { store.archive.root.selectUploadAlbum != nil }
+
+        #expect(store.archive.root.selectUploadAlbum?.pendingUploadImages.map(\.id) == [image.id])
+        #expect(store.archive.root.selectUploadAlbum?.uploadMethod == .qr)
+        #expect(store.archive.root.selectUploadAlbum?.viewMode == .prompt)
+
+        // 팝업은 닫힐 때까지 끝나지 않는 표시 효과를 남기므로, 바깥을 눌러 닫은 뒤 효과가 모두 끝나기를 기다립니다.
+        let close = store.send(.archive(.root(.selectUploadAlbum(.presented(.tapDimmedBackground)))))
+        await close.finish()
+        await coverDismissed.finish()
+        await scan.finish()
+
+        // 넘긴 사진은 비우므로, 다음에 QR 화면을 닫기 버튼으로 닫을 때는 팝업을 다시 띄우지 않습니다.
+        await store.send(.qrScanCoverDismissed).finish()
+
+        #expect(store.archive.root.selectUploadAlbum == nil)
+        #expect(uploadCount.value == 0)
+        #expect(registerCount.value == 0)
+        // 같은 탭이면 QR이 닫힐 때 보관함 첫 화면이 화면 진입을 남깁니다. 탭이 바뀌면 새로 그려지는 첫 화면의 onAppear가 남기므로 메인 탭은 알리지 않습니다.
+        // 팝업을 닫을 때는 다시 남기지 않습니다.
+        #expect(events.value == expectedEvents)
+    }
+
     @Test("첫 화면이 다른 화면에 가려진 채 메인 탭이 나타나면 알림 안내를 판단하지 않는다")
     func onAppear_firstScreenCovered_skipsNotificationGuide() async {
         let checks = LockIsolated(0)
@@ -233,6 +286,22 @@ private extension MainTabCoordinatorTests {
                 events.withValue { $0.append(event.name.value) }
             }
             dependencies(&$0)
+        }
+    }
+
+    /// `condition`이 참이 될 때까지 효과가 돌 틈을 주며 기다립니다. 10초가 넘으면 `failureMessage`로 실패를 남깁니다.
+    func waitUntil(
+        _ failureMessage: Comment,
+        sourceLocation: SourceLocation = #_sourceLocation,
+        _ condition: () -> Bool
+    ) async {
+        let deadline = Date().addingTimeInterval(10)
+        while condition() == false {
+            guard Date() < deadline else {
+                Issue.record(failureMessage, sourceLocation: sourceLocation)
+                return
+            }
+            await Task.yield()
         }
     }
 

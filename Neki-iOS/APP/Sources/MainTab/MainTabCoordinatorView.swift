@@ -79,7 +79,9 @@ struct MainTabCoordinatorView: View {
         } content: {
             UploadSelectionSheet(store: store)
         }
-        .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).qrScan) { qrStore in
+        .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).qrScan) {
+            store.send(.qrScanCoverDismissed)
+        } content: { qrStore in
             QRCodeScannerView(store: qrStore)
         }
         .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).notificationList) { notificationStore in

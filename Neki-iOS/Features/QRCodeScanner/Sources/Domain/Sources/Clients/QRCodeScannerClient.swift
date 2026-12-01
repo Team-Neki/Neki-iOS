@@ -14,7 +14,8 @@ struct QRScannerClient {
     var checkAuthorizationStatus: @Sendable () -> AVAuthorizationStatus
     var requestAccess: @Sendable () async -> Bool
     var parse: @Sendable (_ qrCodeString: String, User) async throws -> ParsedQRResult
-    var processImage: @Sendable (_ data: Data) async throws -> [Int]
+    /// QR로 받은 원본 사진을 줄여 올릴 사진으로 만듭니다. 서버에는 앨범을 고른 뒤 앨범 묻기 팝업이 올립니다.
+    var processImage: @Sendable (_ data: Data) async throws -> ImageUploadEntity
 }
 
 extension QRScannerClient: DependencyKey {
@@ -28,12 +29,10 @@ extension QRScannerClient: DependencyKey {
 private struct QRScannerClientFactory {
     @Dependency(\.qrCodeScanRepository) private var qrCodeScanRepository
     @Dependency(\.qrCodeDumpRepository) private var qrCodeDumpRepository
-    @Dependency(\.imageUploadRepository) private var imageUploadRepository
 
     func makeClient() -> QRScannerClient {
         let qrCodeScanRepository = qrCodeScanRepository
         let qrCodeDumpRepository = qrCodeDumpRepository
-        let imageUploadRepository = imageUploadRepository
         let dumpSession = QRCodeDumpSession()
 
         return QRScannerClient {
@@ -63,8 +62,7 @@ private struct QRScannerClientFactory {
         } processImage: { data in
             let processed = await ImageDownsamplingProcessor.process(data: data)
             guard let imageData = processed?.data else { throw QRParseError.parsingFailed }
-            let imageForUpload = ImageUploadEntity(data: imageData, format: .jpeg)
-            return try await imageUploadRepository.upload(items: [imageForUpload], mediaType: .photoBooth)
+            return ImageUploadEntity(data: imageData, format: .jpeg)
         }
     }
 }

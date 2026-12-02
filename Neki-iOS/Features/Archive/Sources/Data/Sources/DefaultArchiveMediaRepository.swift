@@ -12,9 +12,14 @@ import UIKit
 
 struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
     private let now: @Sendable () -> Date
+    private let facebookAppID: String
 
-    init(now: @escaping @Sendable () -> Date = Date.init) {
+    init(
+        now: @escaping @Sendable () -> Date = Date.init,
+        facebookAppID: String = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String ?? ""
+    ) {
         self.now = now
+        self.facebookAppID = facebookAppID
     }
 
     func fetchOriginalImageData(from url: URL) async throws -> Data {
@@ -61,8 +66,11 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
         }
     }
 
+    /// 인스타그램 스토리를 여는 주소입니다.
+    ///
+    /// 인스타그램은 2023년 1월부터 `source_application`에 Facebook 앱 ID를 요구하고, 없으면 스토리로 공유할 수 없다는 오류를 띄웁니다.
     private var instagramStoryURL: URL? {
-        URL(string: "instagram-stories://share?source_application=Neki")
+        URL(string: "instagram-stories://share?source_application=\(facebookAppID)")
     }
 }
 

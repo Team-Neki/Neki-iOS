@@ -23,6 +23,7 @@ struct KSTDayTests {
     func monthDayText_padsTwoDigits() {
         #expect(KSTDay(year: 2026, month: 3, day: 5).monthDayText == "03.05")
         #expect(KSTDay(year: 2026, month: 10, day: 20).monthDayText == "10.20")
+        #expect(KSTDay(year: 2026, month: 3, day: 5).shortYearMonthDayText == "26.03.05")
     }
 }
 

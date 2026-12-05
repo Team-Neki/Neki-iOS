@@ -18,11 +18,7 @@ struct DefaultImageDownloadRepository: ImageDownloadRepository {
     func downloadImages(urls: [URL]) async throws -> Int {
         guard urls.isEmpty == false else { return 0 }
 
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            Logger.domain.error("‼️ 갤러리 접근 권한이 없습니다.")
-            return 0
-        }
+        guard await Self.requestPhotoLibraryAccess() else { return 0 }
 
         return await withTaskGroup(of: Bool.self) { group in
             var iterator = urls.makeIterator()
@@ -43,6 +39,20 @@ struct DefaultImageDownloadRepository: ImageDownloadRepository {
         }
     }
 
+    func saveImage(data: Data) async throws {
+        guard await Self.requestPhotoLibraryAccess() else { throw ImageDownloadError.photoLibraryAccessDenied }
+        try await Self.saveToPhotoLibrary(data)
+    }
+
+    private static func requestPhotoLibraryAccess() async -> Bool {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            Logger.domain.error("‼️ 갤러리 접근 권한이 없습니다.")
+            return false
+        }
+        return true
+    }
+
     private static func addDownloadTask(
         to group: inout TaskGroup<Bool>,
         url: URL
@@ -60,12 +70,19 @@ struct DefaultImageDownloadRepository: ImageDownloadRepository {
 
     private static func imageDownload(url: URL) async throws {
         let (data, _) = try await URLSession.shared.data(from: url)
+        try await saveToPhotoLibrary(data)
+    }
 
+    private static func saveToPhotoLibrary(_ data: Data) async throws {
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             request.addResource(with: .photo, data: data, options: nil)
         }
     }
+}
+
+private enum ImageDownloadError: Error {
+    case photoLibraryAccessDenied
 }
 
 private enum ImageDownloadRepositoryKey: DependencyKey {

@@ -8,6 +8,7 @@
 import ComposableArchitecture
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import Neki_iOS
 
@@ -263,6 +264,69 @@ struct MainTabCoordinatorTests {
     }
 }
 
+extension MainTabCoordinatorTests {
+    @Test("공유 링크로 들어오면 앱 홈으로 돌아가 사진을 불러온 뒤 띄우고, 알림 안내 모달과 앞 링크의 안내는 닫는다")
+    func route_receivedPhoto_presentsPhotoOverHome() async {
+        let store = makeStore {
+            $0.selectedTab = .pose
+            $0.archive.path.append(.allPhotos(.init()))
+            $0.notificationGuide.modal = .enableNotifications
+            $0.isReceivedPhotoUnavailableAlertPresented = true
+        } dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in Self.receivedPhoto }
+        }
+
+        store.send(.route(.receivedPhoto(token: "token-1")))
+        #expect(store.selectedTab == .archive)
+        #expect(store.archive.path.isEmpty)
+        #expect(store.loadingReceivedPhotoToken == "token-1")
+        await waitUntil("공유받은 사진이 뜨지 않았습니다.") { store.destination != nil }
+
+        #expect(store.receivedPhotoToken == "token-1")
+        #expect(store.loadingReceivedPhotoToken == nil)
+        #expect(store.notificationGuide.modal == nil)
+        #expect(store.isReceivedPhotoUnavailableAlertPresented == false)
+    }
+
+    @Test("더 볼 수 없는 공유 링크면 사진 화면 없이 앱 홈에서 안내한다")
+    func route_receivedPhoto_whenLinkUnavailable_showsAlert() async {
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in throw ReceivedPhotoError.linkUnavailable }
+        })
+
+        await store.send(.route(.receivedPhoto(token: "token-1"))).finish()
+
+        #expect(store.isReceivedPhotoUnavailableAlertPresented)
+        #expect(store.destination == nil)
+        #expect(store.loadingReceivedPhotoToken == nil)
+        #expect(store.toast == nil)
+    }
+
+    @Test("공유받은 사진을 불러오지 못하면 링크 안내 대신 다시 시도하라고 알린다")
+    func route_receivedPhoto_whenFetchFails_showsToast() async {
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in throw NetworkError.networkFail }
+        })
+
+        await store.send(.route(.receivedPhoto(token: "token-1"))).finish()
+
+        #expect(store.toast?.message == "사진을 불러오지 못했어요. 다시 시도해 주세요")
+        #expect(store.toast?.style == .error)
+        #expect(store.isReceivedPhotoUnavailableAlertPresented == false)
+        #expect(store.loadingReceivedPhotoToken == nil)
+    }
+
+    @Test("사진을 불러오는 사이 다른 링크로 들어오면 앞 사진은 띄우지 않는다")
+    func receivedPhotoResponse_forPreviousLink_isIgnored() {
+        let store = makeStore { $0.loadingReceivedPhotoToken = "token-2" }
+
+        store.send(.receivedPhotoResponse(token: "token-1", .success(Self.receivedPhoto)))
+
+        #expect(store.destination == nil)
+        #expect(store.loadingReceivedPhotoToken == "token-2")
+    }
+}
+
 
 // MARK: - Helpers
 
@@ -315,6 +379,12 @@ private extension MainTabCoordinatorTests {
             address: "서울 강남구 강남대로102길 16"
         )
     }
+
+    /// 이미지로 읽을 수 있는 공유받은 사진입니다.
+    static let receivedPhoto = ReceivedPhoto(
+        imageData: UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).pngData { _ in },
+        expiresAt: nil
+    )
 
     /// 필수 약관에 모두 동의한 테스트 사용자입니다.
     static let user = User(

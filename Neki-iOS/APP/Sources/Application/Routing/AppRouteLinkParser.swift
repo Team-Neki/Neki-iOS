@@ -12,6 +12,9 @@ protocol AppRouteLinkParsing: Sendable {
 }
 
 struct AppRouteLinkParser: AppRouteLinkParsing {
+    /// 앱 링크(Universal Link)로 연결한 웹 주소입니다.
+    static let webHost = "neki.suitestudy.com"
+
     private let allowedSchemes: Set<String>
 
     init(allowedSchemes: Set<String> = ["neki", "neki-dev"]) {
@@ -21,8 +24,16 @@ struct AppRouteLinkParser: AppRouteLinkParsing {
     func parse(_ url: URL) throws -> AppRouteRequest {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let scheme = components.scheme?.lowercased(),
-              allowedSchemes.contains(scheme)
+              scheme == "https" || allowedSchemes.contains(scheme)
         else {
+            throw AppRouteLinkError.unsupportedScheme
+        }
+
+        // 카카오톡처럼 앱 링크가 동작하지 않는 브라우저에서는 웹이 같은 주소를 앱 스킴으로 다시 엽니다.
+        if components.host?.lowercased() == Self.webHost {
+            return try webRequest(from: components)
+        }
+        guard allowedSchemes.contains(scheme) else {
             throw AppRouteLinkError.unsupportedScheme
         }
 
@@ -97,6 +108,22 @@ struct AppRouteLinkParser: AppRouteLinkParsing {
         default:
             throw AppRouteLinkError.unsupportedRoute
         }
+    }
+
+    /// 웹 주소와 경로가 같은 링크를 해석합니다. 지금은 공유받은 사진만 받습니다.
+    ///
+    /// 개발 서버에서 만든 링크에는 경로에 `dev`가 더 붙습니다. 앱은 자기 서버에서만 사진을 찾으므로 둘을 구분하지 않습니다.
+    private func webRequest(from components: URLComponents) throws -> AppRouteRequest {
+        let path = components.path.split(separator: "/").map(String.init)
+        guard path.count == 4 || (path.count == 5 && path[1] == "dev"),
+              path.first == "app",
+              path.suffix(3).starts(with: ["share", "photo"]),
+              let token = path.last,
+              token.wholeMatch(of: #/[A-Za-z0-9_-]{43}/#) != nil
+        else {
+            throw AppRouteLinkError.unsupportedRoute
+        }
+        return .receivedPhoto(token: token)
     }
 
     private func resourceID(

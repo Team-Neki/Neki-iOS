@@ -46,6 +46,13 @@ struct AppCoordinator {
         var isAPNSTokenRegistered: Bool = false
         var pushNotificationEvent = PushNotificationEventFeature.State()
         
+        /// 로그인이 만료돼도 다시 로그인한 뒤 이어서 열 공유받은 사진입니다. 아직 열지 못한 링크와 지금 보고 있는 사진이 해당합니다.
+        var receivedPhotoRouteRequest: AppRouteRequest? {
+            if case .receivedPhoto = pendingRouteRequest { return pendingRouteRequest }
+            guard case let .mainTab(mainTab) = route, let token = mainTab.receivedPhotoToken else { return nil }
+            return .receivedPhoto(token: token)
+        }
+        
         init() {
             self.route = .splash
             
@@ -391,7 +398,7 @@ private extension AppCoordinator {
         if state.userSessionStatus != status { state.$userSessionStatus.withLock { $0 = status } }
         if status == .expired {
             if state.pendingSessionStatus != nil { state.pendingSessionStatus = .expired }
-            state.pendingRouteRequest = nil
+            state.pendingRouteRequest = state.receivedPhotoRouteRequest
         }
         guard state.pendingAnalyticsSessionStatus != status else { return .none }
         if case .splash = state.route {

@@ -42,7 +42,7 @@ struct MainTabCoordinatorView: View {
             
         }
         .nekiLoading(
-            isPresented: store.imagePicker.isLoading,
+            isPresented: store.imagePicker.isLoading || store.loadingReceivedPhotoToken != nil,
             message: "사진을 불러오고 있어요."
         )
         .onAppear {
@@ -72,6 +72,12 @@ struct MainTabCoordinatorView: View {
             onConfirm: { store.send(.openAppSettings) },
             onCancel: { store.send(.dismissPushNotificationPermissionAlert) }
         )
+        .nekiAlert(
+            isPresented: $store.isReceivedPhotoUnavailableAlertPresented,
+            title: "열 수 없는 링크예요",
+            subtitle: "만료됐거나 삭제된 링크예요",
+            onConfirm: { store.isReceivedPhotoUnavailableAlertPresented = false }
+        )
         // 알림 모달의 어두운 배경 위에도 보이도록 모달들 뒤에 둡니다.
         .nekiToast(item: $store.toast)
         .sheet(isPresented: Binding($store.scope(state: \.$destination, action: \.destination).uploadSelection)) {
@@ -86,6 +92,13 @@ struct MainTabCoordinatorView: View {
         }
         .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).notificationList) { notificationStore in
             PushNotificationListCoordinatorView(store: notificationStore)
+        }
+        .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).receivedPhoto) { receivedPhotoStore in
+            NavigationStack {
+                ReceivedPhotoView(store: receivedPhotoStore)
+            }
+            // 업데이트 안내가 뜨면 앱 전체가 눌리지 않게 되고, 그 안내는 이 화면에 가려 닫을 수 없습니다. 이 화면은 계속 눌리게 둡니다.
+            .environment(\.isEnabled, true)
         }
         .photosPicker(
             isPresented: $store.isPhotoPickerPresented.sending(\.setPhotosPickerPresented),

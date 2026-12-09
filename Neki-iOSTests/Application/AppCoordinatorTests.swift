@@ -144,6 +144,34 @@ struct AppCoordinatorTests {
         #expect(store.pendingRouteRequest == nil)
     }
 
+    @Test("로그인이 만료되면 기다리던 화면은 비우되, 공유받은 사진은 다시 로그인한 뒤 열도록 남긴다")
+    func userSessionExpired_keepsOnlyReceivedPhotoRoute() async {
+        let receivedPhoto = AppRouteRequest.receivedPhoto(token: Self.receivedPhotoToken)
+        for (pending, expected) in [(receivedPhoto, receivedPhoto), (.archivePhoto(1), nil)] as [(AppRouteRequest, AppRouteRequest?)] {
+            var state = AppCoordinator.State()
+            state.pendingRouteRequest = pending
+            let store = makeStore(initialState: state, records: LockIsolated([]))
+
+            await store.send(.userSessionStatusChanged(.expired)).finish()
+
+            #expect(store.pendingRouteRequest == expected)
+        }
+    }
+
+    @Test("공유받은 사진을 보는 중에 로그인이 만료되면 다시 로그인한 뒤 그 사진으로 돌아간다")
+    func userSessionExpired_whileShowingReceivedPhoto_keepsItsRoute() async {
+        var mainTabState = MainTabCoordinator.State()
+        mainTabState.loadingReceivedPhotoToken = Self.receivedPhotoToken
+        var state = AppCoordinator.State()
+        state.route = .mainTab(mainTabState)
+        let store = makeStore(initialState: state, records: LockIsolated([]))
+
+        await store.send(.userSessionStatusChanged(.expired)).finish()
+
+        #expect(mainTab(of: store) == nil)
+        #expect(store.pendingRouteRequest == .receivedPhoto(token: Self.receivedPhotoToken))
+    }
+
     @Test("앱이 다시 활성화되면 메인 탭 알림 안내에 알려 설정에서 돌아온 것을 마무리한다")
     func scenePhaseChanged_active_forwardsToNotificationGuide() async {
         var mainTabState = MainTabCoordinator.State()

@@ -97,6 +97,11 @@ struct MainTabCoordinator {
             }
             return FirstScreenCoverage(tab: selectedTab, isOnTop: isOnTop, isCovered: isCovered)
         }
+        
+        /// 보관함 첫 화면의 사진 추가 메뉴가 떠 있어 탭바까지 어둡게 덮어야 하는지입니다.
+        var isAddPhotoMenuCoveringTabBar: Bool {
+            selectedTab == .archive && archive.root.isAddPhotoMenuPresented
+        }
     }
     
     enum Action: BindableAction {
@@ -311,6 +316,9 @@ struct MainTabCoordinator {
             case .archive(.delegate(.requestQRScan)), .pose(.delegate(.requestQRScan)):
                 state.destination = nil
                 return .send(.onTapQRScan)
+                
+            case .archive(.delegate(.requestGallery)):
+                return .send(.setPhotosPickerPresented(true))
 
             case .archive(.delegate(.requestNotificationList)),
                  .pose(.delegate(.requestNotificationList)),
@@ -415,6 +423,8 @@ private extension MainTabCoordinator {
     ) -> Effect<MainTabCoordinator.Action> {
         state.destination = nil
         state.loadingReceivedPhotoToken = nil
+        // 사진 추가 메뉴를 띄운 채 다른 화면으로 옮겨 가면 어두운 배경이 남으므로 메뉴를 닫습니다.
+        state.archive.root.isAddPhotoMenuPresented = false
 
         switch request {
         case .archive:

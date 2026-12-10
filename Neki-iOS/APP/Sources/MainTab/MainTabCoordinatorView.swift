@@ -38,6 +38,14 @@ struct MainTabCoordinatorView: View {
             
             if !store.isTabbarHidden {
                 NekiTabBar(selectedTab: $store.selectedTab) { store.send(.onTapAddButton) }
+                    .overlay {
+                        // 보관함 화면은 탭바 아래까지만 덮을 수 있어, 탭바 위는 여기서 같은 배경으로 덮습니다.
+                        if store.isAddPhotoMenuCoveringTabBar {
+                            ArchiveAddPhotoDim {
+                                store.send(.archive(.root(.dismissAddPhotoMenu)), animation: ArchiveAddPhotoButton.animation)
+                            }
+                        }
+                    }
             }
             
         }

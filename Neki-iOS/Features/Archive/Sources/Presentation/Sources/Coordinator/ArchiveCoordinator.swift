@@ -26,6 +26,7 @@ struct ArchiveCoordinator {
         enum Delegate {
             case showToast(NekiToastItem)
             case requestQRScan
+            case requestGallery
             case requestNotificationList
         }
     }
@@ -41,6 +42,9 @@ struct ArchiveCoordinator {
                 // root action
             case .root(.delegate(.requestQRScan)):
                 return .send(.delegate(.requestQRScan))
+                
+            case .root(.delegate(.requestGallery)):
+                return .send(.delegate(.requestGallery))
 
             case .root(.delegate(.requestNotificationList)):
                 return .send(.delegate(.requestNotificationList))

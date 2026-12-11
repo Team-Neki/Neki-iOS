@@ -13,7 +13,6 @@ import PhotosUI
 
 struct MainTabCoordinatorView: View {
     @Bindable var store: StoreOf<MainTabCoordinator>
-    @State private var sheetHeight: CGFloat = 1
     
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -25,8 +24,8 @@ struct MainTabCoordinatorView: View {
                 case .pose:
                     PoseCoordinatorView(store: store.scope(state: \.pose, action: \.pose))
                     
-                case .add:
-                    EmptyView()
+                case .collaboration:
+                    CollaborationCoordinatorView(store: store.scope(state: \.collaboration, action: \.collaboration))
                     
                 case .map:
                     MapCoordinatorView(store: store.scope(state: \.map, action: \.map))
@@ -37,7 +36,7 @@ struct MainTabCoordinatorView: View {
             }
             
             if !store.isTabbarHidden {
-                NekiTabBar(selectedTab: $store.selectedTab) { store.send(.onTapAddButton) }
+                NekiTabBar(selectedTab: $store.selectedTab)
                     .overlay {
                         // 보관함 화면은 탭바 아래까지만 덮을 수 있어, 탭바 위는 여기서 같은 배경으로 덮습니다.
                         if store.isAddPhotoMenuCoveringTabBar {
@@ -88,11 +87,6 @@ struct MainTabCoordinatorView: View {
         )
         // 알림 모달의 어두운 배경 위에도 보이도록 모달들 뒤에 둡니다.
         .nekiToast(item: $store.toast)
-        .sheet(isPresented: Binding($store.scope(state: \.$destination, action: \.destination).uploadSelection)) {
-            store.send(.uploadSelectionSheetDismissed)
-        } content: {
-            UploadSelectionSheet(store: store)
-        }
         .fullScreenCover(item: $store.scope(state: \.$destination, action: \.destination).qrScan) {
             store.send(.qrScanCoverDismissed)
         } content: { qrStore in
@@ -114,61 +108,5 @@ struct MainTabCoordinatorView: View {
             maxSelectionCount: store.imagePicker.remainingCount,
             matching: .images
         )
-    }
-}
-
-
-// MARK: - Subviews
-
-extension MainTabCoordinatorView {
-    struct UploadSelectionSheet: View {
-        @Bindable var store: StoreOf<MainTabCoordinator>
-        @State private var sheetHeight: CGFloat = 1
-        
-        var body: some View {
-            VStack(spacing: 4) {
-                Capsule()
-                    .frame(width: 45, height: 4)
-                    .padding(.horizontal, 165)
-                    .padding(.vertical, 10)
-                    .foregroundStyle(.gray100)
-                
-                VStack(alignment: .leading, spacing: 24) {
-                    Text("네컷사진 추가")
-                        .nekiFont(.title20SemiBold)
-                        .foregroundStyle(.gray900)
-                    
-                    HStack(spacing: 36) {
-                        Button {
-                            store.send(.onTapQRScan)
-                        } label: {
-                            VStack(spacing:  8) {
-                                Image(.iconAddQr)
-                                Text("QR로 추가")
-                            }
-                        }
-                        
-                        Button {
-                            store.send(.onTapGallery)
-                        } label: {
-                            VStack(spacing:  8) {
-                                Image(.iconAddGallery)
-                                Text("갤러리에서 추가")
-                            }
-                        }
-                    }
-                    .nekiFont(.body14Medium)
-                    .foregroundStyle(.gray700)
-                    .frame(maxWidth: .infinity)
-                }
-                .padding()
-            }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .safeAreaPadding(.bottom)
-            .presentationBackground(.white)
-            .presentationCornerRadius(20)
-            .presentationDragIndicator(.hidden)
-            .autoSizingDetent($sheetHeight)
-        }
     }
 }

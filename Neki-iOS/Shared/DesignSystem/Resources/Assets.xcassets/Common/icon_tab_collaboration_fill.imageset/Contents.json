@@ -1,12 +1,15 @@
 {
   "images" : [
     {
-      "filename" : "tab_add.svg",
+      "filename" : "ic_tab_event_fill.svg",
       "idiom" : "universal"
     }
   ],
   "info" : {
     "author" : "xcode",
     "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
   }
 }

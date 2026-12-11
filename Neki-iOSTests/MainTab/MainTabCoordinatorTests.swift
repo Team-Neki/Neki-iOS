@@ -220,6 +220,34 @@ struct MainTabCoordinatorTests {
         #expect(store.archive.root.isAddPhotoMenuPresented == false)
     }
 
+    @Test("QR 화면에서 갤러리에서 추가를 누르면 QR 화면을 닫고 사진 고르는 창을 띄운다")
+    func qrScanAddFromGallery_presentsPhotoPicker() async {
+        let store = makeStore { $0.destination = .qrScan(QRCodeScanFeature.State(user: Self.user)) }
+
+        await store.send(.destination(.presented(.qrScan(.addPhotoFromGalleryButtonTapped)))).finish()
+
+        #expect(store.destination == nil)
+        #expect(store.isPhotoPickerPresented)
+    }
+
+    @Test("콜라보 탭에서 알림 종을 누르면 알림이 켜져 있을 때 알림 목록을 띄운다")
+    func collaborationNotificationButton_presentsNotificationList() async {
+        let store = makeStore {
+            $0.selectedTab = .collaboration
+        } dependencies: {
+            $0.pushNotificationClient.checkAuthorizationStatus = { .authorized }
+            $0.pushNotificationClient.synchronizeDeviceToken = { .authorized }
+        }
+
+        let tap = store.send(.collaboration(.root(.notificationButtonTapped)))
+        await waitUntil("알림 목록이 뜨지 않았습니다.") { store.destination?.notificationList != nil }
+
+        #expect(store.isTabbarHidden == false)
+        // 띄운 화면은 닫힐 때까지 끝나지 않는 표시 효과를 남기므로, 닫은 뒤 효과가 모두 끝나기를 기다립니다.
+        await store.send(.destination(.dismiss)).finish()
+        await tap.finish()
+    }
+
     @Test("첫 화면이 다른 화면에 가려진 채 메인 탭이 나타나면 알림 안내를 판단하지 않는다")
     func onAppear_firstScreenCovered_skipsNotificationGuide() async {
         let checks = LockIsolated(0)

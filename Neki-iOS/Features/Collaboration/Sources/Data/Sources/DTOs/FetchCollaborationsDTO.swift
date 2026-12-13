@@ -17,4 +17,18 @@ enum FetchCollaborationsDTO {
         /// 한 페이지의 콜라보 수입니다. 서버가 받는 범위는 1~100입니다.
         let size: Int
     }
+
+    struct Response: Decodable {
+        /// 맞는 콜라보가 없으면 빈 배열입니다.
+        let collaborations: [CollaborationDTO]
+        let hasNext: Bool
+    }
+}
+
+/// 콜라보 탭 위쪽 배너에 넣을 콜라보 조회
+enum FetchCollaborationBannersDTO {
+    struct Response: Decodable {
+        /// 진행 중인 콜라보가 없으면 빈 배열입니다.
+        let collaborations: [CollaborationDTO]
+    }
 }

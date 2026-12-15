@@ -87,7 +87,7 @@ struct MainTabCoordinator {
             let isOnTop = switch selectedTab {
             case .archive: archive.path.isEmpty
             case .pose: pose.path.isEmpty
-            case .collaboration: true
+            case .collaboration: collaboration.path.isEmpty
             case .map: map.path.isEmpty
             case .myPage: myPage.path.isEmpty
             }
@@ -389,7 +389,7 @@ struct MainTabCoordinator {
             switch state.selectedTab {
             case .archive: state.isTabbarHidden = !state.archive.path.isEmpty
             case .pose: state.isTabbarHidden = !state.pose.path.isEmpty
-            case .collaboration: state.isTabbarHidden = false
+            case .collaboration: state.isTabbarHidden = !state.collaboration.path.isEmpty
             case .map: state.isTabbarHidden = state.map.hidesTabBar
             case .myPage: state.isTabbarHidden = !state.myPage.path.isEmpty
             }

@@ -9,12 +9,26 @@ import SwiftUI
 import ComposableArchitecture
 
 struct CollaborationCoordinatorView: View {
-    let store: StoreOf<CollaborationCoordinator>
+    @Bindable var store: StoreOf<CollaborationCoordinator>
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
             CollaborationHomeView(store: store.scope(state: \.root, action: \.root))
                 .navigationBarBackButtonHidden(true)
+        } destination: { store in
+            switch store.case {
+            // MARK: - 전체보기
+
+            case .list(let store):
+                CollaborationListView(store: store)
+                    .navigationBarBackButtonHidden(true)
+
+            // MARK: - 상세
+
+            case .detail(let store):
+                CollaborationDetailView(store: store)
+                    .navigationBarBackButtonHidden(true)
+            }
         }
     }
 }

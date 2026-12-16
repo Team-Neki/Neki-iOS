@@ -11,6 +11,8 @@ protocol ArchiveRepository: Sendable {
     // Create
     func addFolder(name: String) async throws -> Int
     func registerPhoto(folderID: Int?, uploads: [(mediaID: Int, memo: String?, uploadMethod: PhotoUploadMethod)], favorite: Bool?) async throws
+    /// 사진을 보여 주는 공유 링크를 발급받습니다.
+    func issueShareLink(storageKey: String) async throws -> PhotoShareLink
     
     // Read
     func refreshPhotos(scope: ArchivePhotoScope, size: Int?, sortOrder: ArchivePhotoSortOrder?) async throws -> ArchivePhotoSnapshot

@@ -22,6 +22,7 @@ public enum ArchiveEndpoint {
     case updateMemo(photoID: Int, request: UpdateMemoRequestDTO)
     case duplicatePhoto(request: UpdateMappingPhotoDTO.DuplicatePhotos)
     case movePhoto(request: UpdateMappingPhotoDTO.MovePhotos)
+    case issueShareLink(request: ShareLinkDTO.Request)
 }
 
 extension ArchiveEndpoint: Endpoint {
@@ -67,6 +68,8 @@ extension ArchiveEndpoint: Endpoint {
             return "folders/photos/copy"
         case .movePhoto:
             return "folders/photos/move"
+        case .issueShareLink:
+            return "media/shares"
         }
     }
     
@@ -132,6 +135,8 @@ extension ArchiveEndpoint: Endpoint {
             return .post
         case .movePhoto:
             return .patch
+        case .issueShareLink:
+            return .post
         }
     }
     
@@ -164,6 +169,8 @@ extension ArchiveEndpoint: Endpoint {
         case .duplicatePhoto(let request):
             return request
         case .movePhoto(let request):
+            return request
+        case .issueShareLink(let request):
             return request
         }
     }

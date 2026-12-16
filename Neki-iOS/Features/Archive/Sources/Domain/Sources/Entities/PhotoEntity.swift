@@ -17,6 +17,8 @@ struct PhotoEntity: Equatable, Identifiable, Sendable {
     var memo: String
     let width: Int?
     let height: Int?
+    /// 서버가 사진을 저장한 위치입니다. 공유 링크를 발급받을 때 보냅니다.
+    let storageKey: String?
 
     init(
         id: Int,
@@ -27,7 +29,8 @@ struct PhotoEntity: Equatable, Identifiable, Sendable {
         memo: String = "",
         width: Int? = nil,
         height: Int? = nil,
-        contentType: String = ""
+        contentType: String = "",
+        storageKey: String? = nil
     ) {
         self.id = id
         self.imageURL = imageURL
@@ -38,5 +41,6 @@ struct PhotoEntity: Equatable, Identifiable, Sendable {
         self.memo = memo
         self.width = width
         self.height = height
+        self.storageKey = storageKey
     }
 }

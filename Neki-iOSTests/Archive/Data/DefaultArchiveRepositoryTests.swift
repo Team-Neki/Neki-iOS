@@ -85,6 +85,30 @@ struct DefaultArchiveRepositoryTests {
         #expect(json["memo"] == "새 메모")
     }
 
+    @Test("공유 링크 발급은 사진의 저장 위치를 보내고, 링크와 같은 서버를 가리키는 썸네일 주소를 함께 돌려준다")
+    func issueShareLink_returnsLinkWithThumbnailOnSameServer() async throws {
+        let networkProvider = ArchiveNetworkProviderStub(responses: [
+            shareLinkResponse(url: "https://neki-share.example.com/s/token-1?env=dev")
+        ])
+        let repository = makeRepository(networkProvider: networkProvider)
+
+        let link = try await repository.issueShareLink(storageKey: "photo-booth/1.jpg")
+
+        let body = try #require(await networkProvider.requestBodies.last ?? nil)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+        #expect(json == ["storageKey": "photo-booth/1.jpg"])
+        #expect(link.url.absoluteString == "https://neki-share.example.com/s/token-1?env=dev")
+        #expect(link.thumbnailURL.absoluteString == "https://neki-share.example.com/share/token-1?env=dev")
+    }
+
+    @Test("공유 링크는 POST media/shares로 발급받는다")
+    func issueShareLink_usesShareEndpoint() {
+        let endpoint = ArchiveEndpoint.issueShareLink(request: .init(storageKey: "photo-booth/1.jpg"))
+
+        #expect(endpoint.path == "media/shares")
+        #expect(endpoint.method == .post)
+    }
+
     @Test("정렬 조건이 바뀌면 해당 scope만 첫 페이지부터 다시 조회한다")
     func refreshPhotos_whenSortChanges_resetsScope() async throws {
         let networkProvider = ArchiveNetworkProviderStub(responses: [
@@ -165,6 +189,22 @@ private extension DefaultArchiveRepositoryTests {
                 "items": [\(items)],
                 "hasNext": \(hasNext),
                 "totalCount": \(totalCount)
+              }
+            }
+            """.utf8
+        )
+    }
+
+    func shareLinkResponse(url: String) -> Data {
+        Data(
+            """
+            {
+              "resultCode": "D-0",
+              "message": "OK",
+              "data": {
+                "token": "token-1",
+                "url": "\(url)",
+                "expiresAt": "2026-12-11T12:00:00"
               }
             }
             """.utf8

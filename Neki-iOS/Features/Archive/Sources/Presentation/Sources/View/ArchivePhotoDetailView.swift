@@ -93,6 +93,12 @@ struct ArchivePhotoDetailView: View {
         .fullScreenCover(item: $store.scope(state: \.$albumSelection, action: \.albumSelection)) { selectionStore in
             AlbumSelectionView(store: selectionStore)
         }
+        // 로딩 표시 뒤에 붙여, 로딩 중 비활성 처리가 닫히는 시트까지 덮지 않게 합니다.
+        .sheet(isPresented: $store.isShareSheetPresented) {
+            PhotoShareSheet { target in
+                store.send(.onTapShareTarget(target))
+            }
+        }
         .nekiAlert(
             isPresented: $showDeleteAlert,
             style: .cancelable,
@@ -153,17 +159,6 @@ extension ArchivePhotoDetailView {
                 store.send(.onTapTransform)
             } label: {
                 Text("이미지 변환")
-                    .nekiFont(.body16Medium)
-                    .foregroundStyle(.gray900)
-            }
-            .frame(width: 158, height: 34, alignment: .leading)
-            .padding(.leading, 12)
-            .contentShape(Rectangle())
-            
-            Button {
-                store.send(.onTapShareToInstagramStory)
-            } label: {
-                Text("인스타 스토리 공유")
                     .nekiFont(.body16Medium)
                     .foregroundStyle(.gray900)
             }
@@ -357,7 +352,8 @@ extension ArchivePhotoDetailView {
                     onDownload: { store.send(.onTapDownload) },
                     onDelete: { showDeleteAlert = true },
                     onFavorite: { store.send(.onTapFavorite) },
-                    onTapMemo: { store.send(.toggleMemoVisibility) }
+                    onTapMemo: { store.send(.toggleMemoVisibility) },
+                    onShare: { store.send(.onTapShare) }
                 )
             }
         }

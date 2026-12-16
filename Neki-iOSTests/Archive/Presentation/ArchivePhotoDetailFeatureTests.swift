@@ -67,6 +67,129 @@ struct ArchivePhotoDetailFeatureTests {
         #expect(events.value == [.photoMemoCreate])
         #expect(store.currentItem?.memo == "바꾼 메모")
     }
+
+    @Test("공유 버튼을 누르면 공유할 곳을 고르는 시트를 띄운다")
+    func onTapShare_presentsShareSheet() {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+
+        store.send(.onTapShare)
+
+        #expect(store.isShareSheetPresented)
+    }
+
+    @Test("카카오톡을 고르면 시트만 닫고 사진을 불러오거나 공유하지 않는다")
+    func onTapShareTarget_kakaoTalk_onlyClosesSheet() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.kakaoTalk)).finish()
+
+        #expect(store.isShareSheetPresented == false)
+        #expect(store.isLoading == false)
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.sharedImages.value.isEmpty)
+        #expect(spy.toasts.value.isEmpty)
+    }
+
+    @Test("공유 시트가 떠 있지 않을 때 들어온 선택은 공유하지 않는다")
+    func onTapShareTarget_withoutSheet_doesNotShare() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(store.isLoading == false)
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.sharedImages.value.isEmpty)
+    }
+
+    @Test("스토리를 고르면 시트를 닫고 원본 사진을 인스타그램 스토리로 넘긴다")
+    func onTapShareTarget_instagramStory_sharesOriginalImage() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy)
+        store.send(.onTapShare)
+
+        let task = store.send(.onTapShareTarget(.instagramStory))
+        #expect(store.isShareSheetPresented == false)
+        #expect(store.isLoading)
+        await task.finish()
+
+        #expect(store.isLoading == false)
+        #expect(spy.fetchedURLs.value == [ShareSpy.photoURL])
+        #expect(spy.sharedImages.value == [ShareSpy.imageData])
+        #expect(spy.openedURLs.value.isEmpty)
+        #expect(spy.toasts.value.isEmpty)
+    }
+
+    @Test("인스타그램이 없으면 원본을 받지 않고 안내 없이 인스타그램 App Store 페이지를 연다")
+    func onTapShareTarget_instagramStory_withoutInstagram_opensAppStore() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy, isInstagramInstalled: false)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(spy.openedURLs.value == [URL(string: "https://apps.apple.com/kr/app/id389801252")!])
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.sharedImages.value.isEmpty)
+        #expect(spy.toasts.value.isEmpty)
+        #expect(store.isLoading == false)
+    }
+
+    @Test("원본 사진을 받지 못하면 인스타그램으로 넘기지 않고 공유 실패 토스트를 띄운다")
+    func onTapShareTarget_instagramStory_whenFetchFails_showsFailureToast() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy, failsFetch: true)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(spy.sharedImages.value.isEmpty)
+        #expect(spy.toasts.value.map(\.message) == ["공유하지 못했어요. 다시 시도해 주세요"])
+        #expect(spy.toasts.value.map(\.style) == [.error])
+        #expect(store.isLoading == false)
+    }
+
+    @Test("인스타그램을 열지 못하면 공유 실패 토스트를 띄운다")
+    func onTapShareTarget_instagramStory_whenOpenFails_showsFailureToast() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy, failsShare: true)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(spy.toasts.value.map(\.message) == ["공유하지 못했어요. 다시 시도해 주세요"])
+        #expect(spy.toasts.value.map(\.style) == [.error])
+        #expect(store.isLoading == false)
+    }
+
+    @Test("인스타그램이 없는데 App Store도 열지 못하면 공유 실패 토스트를 띄운다")
+    func onTapShareTarget_instagramStory_whenAppStoreFails_showsFailureToast() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy, isInstagramInstalled: false, opensURL: false)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(spy.openedURLs.value.count == 1)
+        #expect(spy.toasts.value.map(\.message) == ["공유하지 못했어요. 다시 시도해 주세요"])
+        #expect(spy.toasts.value.map(\.style) == [.error])
+    }
+
+    @Test("사진 주소가 없으면 공유 실패 토스트를 띄운다")
+    func onTapShareTarget_instagramStory_withoutImageURL_showsFailureToast() async {
+        let spy = ShareSpy()
+        let store = makeShareStore(spy: spy, imageURL: nil)
+        store.send(.onTapShare)
+
+        await store.send(.onTapShareTarget(.instagramStory)).finish()
+
+        #expect(spy.fetchedURLs.value.isEmpty)
+        #expect(spy.toasts.value.map(\.message) == ["공유하지 못했어요. 다시 시도해 주세요"])
+        #expect(store.isLoading == false)
+    }
 }
 
 
@@ -109,6 +232,61 @@ private extension ArchivePhotoDetailFeatureTests {
             }
         }
     }
+
+    /// 공유할 사진 한 장을 보고 있는 사진 상세 스토어입니다.
+    ///
+    /// 인스타그램 설치 확인, 원본 사진 받기, 스토리 넘기기, 주소 열기는 실제 앱을 열지 않도록 대역으로 바꾸고 부른 기록을 `spy`에 모읍니다.
+    /// 기능이 위임으로 올린 토스트도 기능 뒤에 붙인 리듀서가 `spy`에 모읍니다.
+    func makeShareStore(
+        spy: ShareSpy,
+        imageURL: URL? = ShareSpy.photoURL,
+        isInstagramInstalled: Bool = true,
+        failsFetch: Bool = false,
+        failsShare: Bool = false,
+        opensURL: Bool = true
+    ) -> StoreOf<ArchivePhotoDetailFeature> {
+        Store(initialState: ArchivePhotoDetailFeature.State(
+            photos: [PhotoEntity(id: 1, imageURL: imageURL, createdAt: Date(timeIntervalSince1970: 0), memo: "")],
+            currentItemID: 1,
+            folderId: nil
+        )) {
+            ArchivePhotoDetailFeature()
+            Reduce { _, action in
+                if case let .delegate(.showToast(item)) = action {
+                    spy.toasts.withValue { $0.append(item) }
+                }
+                return .none
+            }
+        } withDependencies: {
+            $0.archiveMediaClient.canShareInstagramStory = { isInstagramInstalled }
+            $0.archiveMediaClient.fetchOriginalImageData = { url in
+                spy.fetchedURLs.withValue { $0.append(url) }
+                if failsFetch { throw ShareFailure() }
+                return ShareSpy.imageData
+            }
+            $0.archiveMediaClient.shareInstagramStory = { imageData in
+                spy.sharedImages.withValue { $0.append(imageData) }
+                if failsShare { throw ShareFailure() }
+            }
+            $0.openURL = OpenURLEffect { url in
+                spy.openedURLs.withValue { $0.append(url) }
+                return opensURL
+            }
+        }
+    }
 }
 
 private struct MemoSaveFailure: Error {}
+
+private struct ShareFailure: Error {}
+
+/// 공유 흐름에서 부른 대역과 띄운 토스트를 차례로 모읍니다.
+private struct ShareSpy {
+    static let photoURL = URL(string: "https://example.com/photo.jpg")!
+    static let imageData = Data([0x01, 0x02, 0x03])
+
+    let fetchedURLs = LockIsolated<[URL]>([])
+    let sharedImages = LockIsolated<[Data]>([])
+    let openedURLs = LockIsolated<[URL]>([])
+    let toasts = LockIsolated<[NekiToastItem]>([])
+}

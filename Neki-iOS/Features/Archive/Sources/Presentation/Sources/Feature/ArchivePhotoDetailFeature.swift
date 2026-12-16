@@ -10,6 +10,13 @@ import ComposableArchitecture
 
 @Reducer
 struct ArchivePhotoDetailFeature {
+    enum Constants {
+        /// 인스타그램이 설치되어 있지 않을 때 보내는 인스타그램 App Store 페이지입니다.
+        static let instagramAppStoreURL = URL(string: "https://apps.apple.com/kr/app/id389801252")
+        /// 공유에 실패했을 때 띄우는 문구입니다. 인스타그램·카카오톡 공유가 함께 씁니다.
+        static let shareFailureMessage = "공유하지 못했어요. 다시 시도해 주세요"
+    }
+    
     @ObservableState
     struct State {
         @Presents var imageTransform: ImageTransformFeature.State?
@@ -31,6 +38,8 @@ struct ArchivePhotoDetailFeature {
         var editingMemoText: String = ""
         
         var showDropDownMenu: Bool = false
+        /// 공유할 곳을 고르는 시트를 띄웠는지입니다.
+        var isShareSheetPresented: Bool = false
     }
     
     enum Action: BindableAction {
@@ -65,8 +74,10 @@ struct ArchivePhotoDetailFeature {
         case toggleDropDownMenu
         case closeDropDownMenu
         
-        case onTapShareToInstagramStory
-        case instagramShareResponse(Result<Bool, Error>)
+        case onTapShare
+        /// 공유 시트에서 공유할 곳을 골랐습니다.
+        case onTapShareTarget(PhotoShareTarget)
+        case instagramShareResponse(Result<InstagramStoryShareResult, Error>)
         
         case delegate(Delegate)
         enum Delegate {
@@ -74,11 +85,20 @@ struct ArchivePhotoDetailFeature {
         }
     }
     
+    /// 인스타그램 스토리로 사진을 넘긴 결과입니다.
+    enum InstagramStoryShareResult {
+        /// 인스타그램을 열어 사진을 넘겼습니다. 올렸는지 취소했는지는 알 수 없습니다.
+        case opened
+        /// 인스타그램이 설치되어 있지 않아 넘기지 못했습니다.
+        case appNotInstalled
+    }
+    
     @Dependency(\.dismiss) var dismiss
     @Dependency(\.archiveClient) var archiveClient
     @Dependency(\.imageDownloadClient) var imageDownloadClient
     @Dependency(\.analyticsClient) var analyticsClient
     @Dependency(\.archiveMediaClient) var archiveMediaClient
+    @Dependency(\.openURL) var openURL
     
     var body: some ReducerOf<Self> {
         BindingReducer()
@@ -259,26 +279,59 @@ struct ArchivePhotoDetailFeature {
                 guard ArchiveErrorFeedback.shouldPresent(for: error) else { return .none }
                 return .send(.delegate(.showToast(NekiToastItem("사진을 삭제하지 못했어요", style: .error))))
                 
-            case .onTapShareToInstagramStory:
-                state.showDropDownMenu = false
-                guard let url = state.currentItem?.imageURL else { return .none }
-                state.isLoading = true
+            case .onTapShare:
+                state.isShareSheetPresented = true
+                return .none
                 
-                return .run { send in
-                    await send(.instagramShareResponse(Result {
-                        let imageData = try await archiveMediaClient.fetchOriginalImageData(url: url)
-                        return try await archiveMediaClient.shareInstagramStory(imageData: imageData)
-                    }))
+            case let .onTapShareTarget(target):
+                // 시트가 닫히는 동안 한 번 더 눌려도 한 번만 공유합니다.
+                guard state.isShareSheetPresented else { return .none }
+                state.isShareSheetPresented = false
+                
+                switch target {
+                case .instagramStory:
+                    guard let url = state.currentItem?.imageURL else {
+                        return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                    }
+                    state.isLoading = true
+                    
+                    return .run { send in
+                        // 원본을 받기 전에 확인해, 인스타그램이 없으면 기다리지 않고 바로 App Store로 보냅니다.
+                        guard await archiveMediaClient.canShareInstagramStory() else {
+                            await send(.instagramShareResponse(.success(.appNotInstalled)))
+                            return
+                        }
+                        await send(.instagramShareResponse(Result {
+                            let imageData = try await archiveMediaClient.fetchOriginalImageData(url: url)
+                            try await archiveMediaClient.shareInstagramStory(imageData: imageData)
+                            return .opened
+                        }))
+                    }
+                    
+                case .kakaoTalk:
+                    // 카카오톡 공유는 공유 링크 발급 API를 붙이는 다음 단계에서 연결합니다. 지금은 시트만 닫습니다.
+                    return .none
                 }
                 
-            case let .instagramShareResponse(.success(isShared)):
+            case .instagramShareResponse(.success(.opened)):
                 state.isLoading = false
-                guard isShared == false else { return .none }
-                return .send(.delegate(.showToast(NekiToastItem("인스타그램 앱이 설치되어 있지 않아요", style: .error))))
+                return .none
+                
+            case .instagramShareResponse(.success(.appNotInstalled)):
+                state.isLoading = false
+                guard let appStoreURL = Constants.instagramAppStoreURL else {
+                    return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                }
+                return .run { send in
+                    guard await openURL(appStoreURL) else {
+                        await send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
+                        return
+                    }
+                }
                 
             case .instagramShareResponse(.failure):
                 state.isLoading = false
-                return .send(.delegate(.showToast(NekiToastItem("이미지를 불러오지 못했어요", style: .error))))
+                return .send(.delegate(.showToast(NekiToastItem(Constants.shareFailureMessage, style: .error))))
                 
             default:
                 return .none

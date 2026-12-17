@@ -377,6 +377,27 @@ struct MapFeatureTests {
         #expect(store.selectedBooth == searchedPhotoBooth)
     }
 
+    @Test("영역 조회는 위치 권한이 있고 현재 위치를 받았을 때만 그 위치를 넘기고, 권한을 거두면 받아 둔 위치가 있어도 넘기지 않는다")
+    func fetchPhotoBooths_passesUserCoordinateOnlyWithLocationAuthorization() async {
+        let requestedCoordinates = LockIsolated<[GeographicCoordinate?]>([])
+        let store = makeStore {
+            $0.photoBoothClient.fetchPhotoBooths = { _, userCoordinate in
+                requestedCoordinates.withValue { $0.append(userCoordinate) }
+                return AsyncThrowingStream { $0.finish() }
+            }
+        }
+
+        // 현재 위치를 받기 전에는 지도 중심으로 대신하지 않고 위치 없이 조회합니다.
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+        store.send(.updateLocationAuthorization(.authorizedWhenInUse))
+        store.send(.updateUserLocation(.success(userLocation)))
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+        store.send(.updateLocationAuthorization(.denied))
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+
+        #expect(requestedCoordinates.value == [nil, userCoordinate, nil])
+    }
+
     @Test("검색 화면을 띄운 채로 탭이 바뀌었다가 돌아오면 검색 화면을 닫고 검색어를 비운다")
     func didEnterTab_whileSearchPresented_dismissesSearch() {
         let store = makeStore()
@@ -865,6 +886,56 @@ struct MapFeatureTests {
         #expect(events.value == [.boothSelect(brandName: photoism.name, brandID: photoism.id, entryPoint: .map, source: .map)])
     }
 
+    @Test("지도 부스에 있는 즐겨찾기 부스는 마커도 그 부스의 거리를 그대로 두고 하트만 켜며, 하트 필터를 켜도 꺼도 같다")
+    func favoriteMarker_inMapBooths_keepsDistance() async {
+        let store = makeStore()
+        store.send(.fetchPhotoBooths(bounds: gangnamBounds))
+        await store.send(.photoBoothChunkLoaded(
+            [regionFavoritePhotoBooth],
+            generation: store.photoBoothFetchContext.generation
+        )).finish()
+
+        // 하트 필터가 켜져 있어 지도 부스는 그리지 않고 즐겨찾기만 그리지만, 같은 부스의 거리는 지도 부스에서 가져옵니다.
+        await showFavoritePhotoBooth(in: store)
+        #expect(store.isFavoriteMarkerFilterEnabled)
+        #expect(store.visiblePhotoBooths[id: favoritePhotoBooth.id]?.nearbyDistance == regionFavoritePhotoBooth.nearbyDistance)
+        #expect(store.visiblePhotoBooths[id: favoritePhotoBooth.id]?.isFavorite == true)
+
+        // 하트 필터를 끄면 지도 부스를 먼저 그리고 즐겨찾기로 덮지만, 거리는 그대로입니다.
+        await store.send(.didTapFavoriteMarkerFilterButton).finish()
+        #expect(store.isFavoriteMarkerFilterEnabled == false)
+        let marker = store.visiblePhotoBooths[id: favoritePhotoBooth.id]
+        #expect(marker?.nearbyDistance == regionFavoritePhotoBooth.nearbyDistance)
+        #expect(marker?.isFavorite == true)
+
+        // 마커를 누르면 그 마커의 부스로 카드를 엽니다.
+        if let marker { store.send(.didTapBooth(marker)) }
+        #expect(store.selectedBooth?.nearbyDistance == regionFavoritePhotoBooth.nearbyDistance)
+    }
+
+    @Test("지역 목록 부스에 하트를 누르면 즐겨찾기 목록에는 거리 없이 담고, 응답 전에 즐겨찾기를 다시 받아 합쳐도 거리를 두지 않는다")
+    func didTapFavorite_onRegionBooth_addsFavoriteWithoutDistance() async {
+        let store = makeStore {
+            // 하트 요청의 응답을 붙잡아 두어, 즐겨찾기를 다시 받을 때 아직 끝나지 않은 변경으로 남깁니다.
+            $0.photoBoothClient.updatePhotoBoothFavorite = { _, _ in try await Task.sleep(for: .seconds(60)) }
+        }
+        store.send(.fetchPhotoBooths(bounds: gangnamBounds))
+        await store.send(.photoBoothChunkLoaded(
+            [regionFavoritePhotoBooth],
+            generation: store.photoBoothFetchContext.generation
+        )).finish()
+
+        store.send(.didTapFavorite(regionFavoritePhotoBooth))
+        #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.isFavorite == true)
+        #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.nearbyDistance == nil)
+        // 지역 목록 부스의 거리는 그대로 둡니다.
+        #expect(store.photoBooths[id: regionFavoritePhotoBooth.id]?.nearbyDistance == regionFavoritePhotoBooth.nearbyDistance)
+
+        await store.send(.favoritePhotoBoothsResponse(.success([]), generation: store.favoriteFetchGeneration)).finish()
+        #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.isFavorite == true)
+        #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.nearbyDistance == nil)
+    }
+
     @Test("즐겨찾기 추가·해제 요청이 성공하면 부스 이름과 브랜드 이름에 브랜드 ID를 더해 남긴다")
     func updatePhotoBoothFavoriteResponse_success_logsFavoriteEventWithBrandID() async {
         let events = LockIsolated<[MapAnalyticsEvent]>([])
@@ -1109,7 +1180,7 @@ private extension MapFeatureTests {
                 try await Task.sleep(for: .seconds(60))
                 return []
             }
-            $0.photoBoothClient.fetchPhotoBooths = { _ in AsyncThrowingStream { _ in } }
+            $0.photoBoothClient.fetchPhotoBooths = { _, _ in AsyncThrowingStream { _ in } }
             // 위치 권한을 받으면 위치 추적을 시작하므로 위치를 보내지 않는 스트림으로 둡니다. 위치는 테스트에서 직접 보냅니다.
             $0.mapClient.trackingLocation = { .finished }
             updateDependencies(&$0)
@@ -1133,7 +1204,7 @@ private extension MapFeatureTests {
     /// 지도가 보일 때의 조회에 더해 영역 조회도 바로 끝내는 지도 스토어입니다. 재탐색한 뒤 이펙트가 끝나기를 기다릴 수 있습니다.
     func makeExplorableStore(events: LockIsolated<[MapAnalyticsEvent]> = .init([])) -> StoreOf<MapFeature> {
         makeAppearableStore(events: events) {
-            $0.photoBoothClient.fetchPhotoBooths = { _ in AsyncThrowingStream { $0.finish() } }
+            $0.photoBoothClient.fetchPhotoBooths = { _, _ in AsyncThrowingStream { $0.finish() } }
         }
     }
 
@@ -1222,6 +1293,18 @@ private extension MapFeatureTests {
             coordinate: searchedPhotoBooth.coordinate,
             address: searchedPhotoBooth.address,
             isFavorite: true
+        )
+    }
+
+    /// 영역 조회로 받은 저장한 포토부스입니다. 조회 때 잰 거리가 있고, 즐겨찾기 응답 전이라 하트는 꺼져 있습니다.
+    var regionFavoritePhotoBooth: PhotoBooth {
+        PhotoBooth(
+            id: favoritePhotoBooth.id,
+            brand: favoritePhotoBooth.brand,
+            name: favoritePhotoBooth.name,
+            coordinate: favoritePhotoBooth.coordinate,
+            address: favoritePhotoBooth.address,
+            nearbyDistance: GeographicDistance(meters: 120.5)
         )
     }
 

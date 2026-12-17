@@ -14,7 +14,7 @@ public struct PhotoBooth: Identifiable, Sendable, Equatable, Hashable {
     public let name: String
     public let coordinate: GeographicCoordinate
     public let address: String
-    public let nearbyDistance: GeographicDistance?
+    public var nearbyDistance: GeographicDistance?
     public let detailInformationURL: URL?
     public var isFavorite: Bool
     

@@ -576,9 +576,12 @@ public struct MapFeature {
                 // 영역 조회는 검색 결과를 대신하므로 검색어와 좁혀 둔 필터 칩을 함께 되돌립니다.
                 clearAppliedSearch(&state)
                 let generation = state.photoBoothFetchContext.begin(in: bounds)
+                // 위치 권한이 있고 현재 위치를 받았을 때만 그 위치에서 가까운 순으로 받습니다. 지도 중심으로 대신하지 않습니다.
+                // 권한을 거둬도 받아 둔 위치는 남아 있으므로 권한을 함께 확인합니다.
+                let userCoordinate = state.isLocationAuthorized ? state.userGeographicCoordinate : nil
 
                 let fetchEffect: Effect<Action> = .run { send in
-                    let stream = try await photoBoothClient.fetchPhotoBooths(bounds: bounds)
+                    let stream = try await photoBoothClient.fetchPhotoBooths(bounds: bounds, userCoordinate: userCoordinate)
                     for try await chunk in stream {
                         try Task.checkCancellation()
                         await send(.photoBoothChunkLoaded(chunk, generation: generation))
@@ -1060,9 +1063,7 @@ private extension MapFeature {
 
         for photoBooth in fetchedPhotoBooths {
             guard state.pendingFavoriteUpdates[photoBooth.id] != false else { continue }
-            var favoriteBooth = photoBooth
-            favoriteBooth.isFavorite = true
-            favoriteBooths.append(favoriteBooth)
+            favoriteBooths.append(favoriteListEntry(from: photoBooth))
         }
 
         for (id, isFavorite) in state.pendingFavoriteUpdates {
@@ -1070,13 +1071,24 @@ private extension MapFeature {
                 favoriteBooths.remove(id: id)
                 continue
             }
-            guard var photoBooth = self.photoBooth(id: id, state: state) else { continue }
-            photoBooth.isFavorite = true
-            if favoriteBooths[id: id] != nil { favoriteBooths[id: id] = photoBooth }
-            else { favoriteBooths.insert(photoBooth, at: .zero) }
+            guard let photoBooth = self.photoBooth(id: id, state: state) else { continue }
+            let favoriteBooth = favoriteListEntry(from: photoBooth)
+            if favoriteBooths[id: id] != nil { favoriteBooths[id: id] = favoriteBooth }
+            else { favoriteBooths.insert(favoriteBooth, at: .zero) }
         }
 
         return favoriteBooths
+    }
+
+    /// 즐겨찾기 목록에 담을 부스입니다.
+    ///
+    /// 서버 즐겨찾기 응답처럼 거리를 두지 않습니다. 지역 목록 부스를 옮겨 담을 때 조회 때 잰 거리가 따라오면,
+    /// 저장한 포토부스 탭에서 연 카드에 그 부스만 예전 거리가 보입니다.
+    func favoriteListEntry(from photoBooth: PhotoBooth) -> PhotoBooth {
+        var favoriteBooth = photoBooth
+        favoriteBooth.isFavorite = true
+        favoriteBooth.nearbyDistance = nil
+        return favoriteBooth
     }
 
     func photoBooth(id: PhotoBooth.ID, state: State) -> PhotoBooth? {
@@ -1142,11 +1154,21 @@ private extension MapFeature {
             guard currentBounds.contains(photoBooth.coordinate) else { continue }
             guard isActiveBrand(photoBooth.brand, activeBrandIDs: activeBrandIDs) else { continue }
 
+            // 지도 부스(영역 조회나 검색 결과)에 같은 부스가 있으면 그 부스의 거리를 그대로 두고 하트만 켭니다.
+            // 즐겨찾기 목록의 부스에는 거리가 없어, 통째로 바꾸면 마커를 눌러 연 카드에서 거리가 빠집니다.
+            let markerBooth: PhotoBooth
+            if var mapBooth = mapBooths[id: photoBooth.id] {
+                mapBooth.isFavorite = true
+                markerBooth = mapBooth
+            } else {
+                markerBooth = photoBooth
+            }
+
             if let index = visibleIndexByID[photoBooth.id] {
-                visibleBooths[index] = photoBooth
+                visibleBooths[index] = markerBooth
             } else {
                 visibleIndexByID[photoBooth.id] = visibleBooths.count
-                visibleBooths.append(photoBooth)
+                visibleBooths.append(markerBooth)
             }
         }
 
@@ -1393,16 +1415,17 @@ private extension MapFeature {
             return
         }
 
+        let favoriteBooth = favoriteListEntry(from: photoBooth)
         if state.favoriteBooths[id: photoBooth.id] != nil {
-            state.favoriteBooths[id: photoBooth.id] = photoBooth
+            state.favoriteBooths[id: photoBooth.id] = favoriteBooth
         } else {
-            state.favoriteBooths.insert(photoBooth, at: .zero)
+            state.favoriteBooths.insert(favoriteBooth, at: .zero)
         }
         
         if state.visibleFavoriteBooths[id: photoBooth.id] != nil {
-            state.visibleFavoriteBooths[id: photoBooth.id] = photoBooth
+            state.visibleFavoriteBooths[id: photoBooth.id] = favoriteBooth
         } else if state.filteredBrands.isEmpty || state.filteredBrands.contains(photoBooth.brand) {
-            state.visibleFavoriteBooths.insert(photoBooth, at: .zero)
+            state.visibleFavoriteBooths.insert(favoriteBooth, at: .zero)
         }
     }
     

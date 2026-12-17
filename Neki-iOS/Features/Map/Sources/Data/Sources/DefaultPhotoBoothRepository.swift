@@ -14,6 +14,7 @@ public final actor DefaultPhotoBoothRepository {
     typealias BrandID = String
     
     @Dependency(\.networkProvider) private var networkProvider
+    @Dependency(\.distanceFormatter) private var distanceFormatter
     
     private let regionCache: PhotoBoothRegionCache
     private let cacheFreshnessPolicy: any PhotoBoothCacheFreshnessPolicy
@@ -91,7 +92,7 @@ public final actor DefaultPhotoBoothRepository {
 // MARK: - DefaultPhotoBoothRepository + PhotoBoothRepository
 
 extension DefaultPhotoBoothRepository: PhotoBoothRepository {
-    func readPhotoBooths(in bounds: GeographicBoundingBox) -> AsyncThrowingStream<[PhotoBooth], Error> {
+    func readPhotoBooths(in bounds: GeographicBoundingBox, userCoordinate: GeographicCoordinate?) -> AsyncThrowingStream<[PhotoBooth], Error> {
         let (stream, continuation) = AsyncThrowingStream<[PhotoBooth], Error>.makeStream()
         let task = Task {
             do {
@@ -104,7 +105,7 @@ extension DefaultPhotoBoothRepository: PhotoBoothRepository {
                 let requestedBounds = PhotoBoothQueryBoundsExpander.expandedBounds(for: bounds)
                 let referenceDate = now()
                 let staleSnapshot: PhotoBoothRegionCacheSnapshot?
-                switch regionCache.lookup(bounds: requestedBounds, now: referenceDate) {
+                switch regionCache.lookup(bounds: requestedBounds, userCoordinate: userCoordinate, now: referenceDate) {
                 case let .fresh(snapshot):
                     continuation.yield(photoBoothsApplyingFavoriteState(snapshot.photoBooths))
                     continuation.finish()
@@ -115,10 +116,11 @@ extension DefaultPhotoBoothRepository: PhotoBoothRepository {
 
                 let photoBooths: [PhotoBooth]
                 do {
-                    photoBooths = try await fetchPhotoBooths(in: requestedBounds, brands: brands)
+                    photoBooths = try await fetchPhotoBooths(in: requestedBounds, userCoordinate: userCoordinate, brands: brands)
                     regionCache.insert(
                         photoBooths,
                         for: requestedBounds,
+                        userCoordinate: userCoordinate,
                         metadata: PhotoBoothCacheMetadata(cachedAt: self.now(), validationToken: nil)
                     )
                 } catch is CancellationError {
@@ -371,9 +373,10 @@ private extension DefaultPhotoBoothRepository {
 
     func fetchPhotoBooths(
         in bounds: GeographicBoundingBox,
+        userCoordinate: GeographicCoordinate?,
         brands: [BrandID: PhotoBoothBrand]
     ) async throws -> [PhotoBooth] {
-        let requestDTO = FetchPhotoBoothsDTO.Request(bounds: bounds)
+        let requestDTO = FetchPhotoBoothsDTO.Request(bounds: bounds, userCoordinate: userCoordinate)
         let endpoint = MapEndpoint.polygon(dto: requestDTO)
         let responseDTO: BaseResponseDTO<FetchPhotoBoothsDTO.Response> = try await networkProvider.request(endpoint: endpoint)
         guard let items = responseDTO.data?.photoBooths else { throw NetworkError.responseDecodingError }
@@ -382,7 +385,11 @@ private extension DefaultPhotoBoothRepository {
                 Logger.data.error("Brand Mapping Failed: '\(dto.brandName)' not found in brand keys: \(brands.keys)")
                 return nil
             }
-            return dto.toEntity(brand: brand)
+            // 응답의 거리 대신, 요청에 담은 사용자 위치에서 부스까지의 거리를 즐겨찾기 목록과 같은 방식으로 잽니다.
+            // 위치 없이 조회했으면 거리를 두지 않습니다.
+            let photoBoothCoordinate = GeographicCoordinate(latitude: dto.latitude, longitude: dto.longitude)
+            let nearbyDistance = userCoordinate.map { distanceFormatter.distance(from: $0, to: photoBoothCoordinate) }
+            return dto.toEntity(brand: brand, nearbyDistance: nearbyDistance)
         }
     }
 

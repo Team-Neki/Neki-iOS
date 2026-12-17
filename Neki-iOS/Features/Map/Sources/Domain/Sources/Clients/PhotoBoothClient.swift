@@ -11,7 +11,10 @@ import ComposableArchitecture
 @DependencyClient
 public struct PhotoBoothClient {
     /// 지도 영역(bounds) 내의 포토부스 데이터를 가져옵니다.
-    public var fetchPhotoBooths: @Sendable (_ bounds: GeographicBoundingBox) async throws -> AsyncThrowingStream<[PhotoBooth], Error>
+    ///
+    /// `userCoordinate`가 있으면 서버가 그 위치에서 가까운 순으로 정렬하고, 거리도 그 위치를 기준으로 잽니다.
+    /// 위치를 알 수 없으면 `nil`을 전달하며, 이때는 브랜드, 지점 이름 순이고 거리가 없습니다.
+    public var fetchPhotoBooths: @Sendable (_ bounds: GeographicBoundingBox, _ userCoordinate: GeographicCoordinate?) async throws -> AsyncThrowingStream<[PhotoBooth], Error>
     /// 특정 포토부스의 즐겨찾기 상태를 변경합니다.
     public var updatePhotoBoothFavorite: @Sendable (_ id: PhotoBooth.ID, _ isFavorite: Bool) async throws -> Void
     /// 즐겨찾기 포토부스 목록 조회
@@ -45,8 +48,8 @@ extension PhotoBoothClient: DependencyKey {
         @Dependency(\.photoBoothRepository) var photoBoothRepository
 
         var client = PhotoBoothClient()
-        client.fetchPhotoBooths = { bounds in
-            await photoBoothRepository.readPhotoBooths(in: bounds)
+        client.fetchPhotoBooths = { bounds, userCoordinate in
+            await photoBoothRepository.readPhotoBooths(in: bounds, userCoordinate: userCoordinate)
         }
         client.updatePhotoBoothFavorite = { id, isFavorite in
             try await photoBoothRepository.updatePhotoBoothFavorite(id: id, isFavorite: isFavorite)

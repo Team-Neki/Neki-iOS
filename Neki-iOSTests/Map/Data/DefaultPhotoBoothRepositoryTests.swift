@@ -276,6 +276,26 @@ struct DefaultPhotoBoothRepositoryTests {
         #expect(photoBooths.first?.nearbyDistance == nil)
         #expect(distanceFormatter.measuredPairs.value.isEmpty)
     }
+
+    @Test("같은 영역을 같은 위치로 다시 조회하면 지역 캐시로 답하고, 위치가 다르거나 위치 없이 조회하면 서버에 다시 묻는다")
+    func readPhotoBooths_cachesRegionPerUserCoordinate() async throws {
+        let networkProvider = RecordingNetworkProviderStub(responses: regionResponses())
+        let repository = makeRepository(networkProvider: networkProvider)
+        let movedCoordinate = GeographicCoordinate(latitude: 37.4989, longitude: 127.0276)
+
+        let readCoordinates: [GeographicCoordinate?] = [userCoordinate, userCoordinate, movedCoordinate, userCoordinate, nil, nil]
+        for readCoordinate in readCoordinates {
+            for try await _ in await repository.readPhotoBooths(in: gangnamBounds, userCoordinate: readCoordinate) {}
+        }
+
+        let requestedUserLocations = try await networkProvider.requestedBodies(forPath: "/v2/photo-booths/polygon")
+            .map { try jsonObject($0)["userLocation"] as? [String: Double] }
+        #expect(requestedUserLocations == [
+            ["latitude": 37.4979, "longitude": 127.0276],
+            ["latitude": 37.4989, "longitude": 127.0276],
+            nil
+        ])
+    }
 }
 
 private extension DefaultPhotoBoothRepositoryTests {

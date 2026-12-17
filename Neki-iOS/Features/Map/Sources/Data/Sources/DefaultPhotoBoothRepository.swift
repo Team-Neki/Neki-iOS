@@ -105,7 +105,7 @@ extension DefaultPhotoBoothRepository: PhotoBoothRepository {
                 let requestedBounds = PhotoBoothQueryBoundsExpander.expandedBounds(for: bounds)
                 let referenceDate = now()
                 let staleSnapshot: PhotoBoothRegionCacheSnapshot?
-                switch regionCache.lookup(bounds: requestedBounds, now: referenceDate) {
+                switch regionCache.lookup(bounds: requestedBounds, userCoordinate: userCoordinate, now: referenceDate) {
                 case let .fresh(snapshot):
                     continuation.yield(photoBoothsApplyingFavoriteState(snapshot.photoBooths))
                     continuation.finish()
@@ -120,6 +120,7 @@ extension DefaultPhotoBoothRepository: PhotoBoothRepository {
                     regionCache.insert(
                         photoBooths,
                         for: requestedBounds,
+                        userCoordinate: userCoordinate,
                         metadata: PhotoBoothCacheMetadata(cachedAt: self.now(), validationToken: nil)
                     )
                 } catch is CancellationError {

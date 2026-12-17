@@ -25,13 +25,22 @@ struct PhotoBoothDTO: Decodable {
     }
     
     func toEntity(brand: PhotoBoothBrand) -> PhotoBooth {
+        toEntity(brand: brand, nearbyDistance: nearbyDistance.map(GeographicDistance.init))
+    }
+    
+    /// 응답의 `distance` 대신 앱이 잰 거리를 넣어 엔티티로 변환합니다.
+    ///
+    /// - Parameters:
+    ///   - brand: 부스의 브랜드
+    ///   - nearbyDistance: 앱이 잰 거리. 거리를 보이지 않으려면 `nil`을 전달합니다.
+    func toEntity(brand: PhotoBoothBrand, nearbyDistance: GeographicDistance?) -> PhotoBooth {
         PhotoBooth(
             id: id,
             brand: brand,
             name: branchName,
             coordinate: .init(latitude: latitude, longitude: longitude),
             address: address,
-            nearbyDistance: nearbyDistance.map(GeographicDistance.init),
+            nearbyDistance: nearbyDistance,
             isFavorite: isFavorite ?? false
         )
     }

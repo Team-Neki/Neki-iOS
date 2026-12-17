@@ -14,6 +14,7 @@ public final actor DefaultPhotoBoothRepository {
     typealias BrandID = String
     
     @Dependency(\.networkProvider) private var networkProvider
+    @Dependency(\.distanceFormatter) private var distanceFormatter
     
     private let regionCache: PhotoBoothRegionCache
     private let cacheFreshnessPolicy: any PhotoBoothCacheFreshnessPolicy
@@ -383,7 +384,11 @@ private extension DefaultPhotoBoothRepository {
                 Logger.data.error("Brand Mapping Failed: '\(dto.brandName)' not found in brand keys: \(brands.keys)")
                 return nil
             }
-            return dto.toEntity(brand: brand)
+            // 응답의 거리 대신, 요청에 담은 사용자 위치에서 부스까지의 거리를 즐겨찾기 목록과 같은 방식으로 잽니다.
+            // 위치 없이 조회했으면 거리를 두지 않습니다.
+            let photoBoothCoordinate = GeographicCoordinate(latitude: dto.latitude, longitude: dto.longitude)
+            let nearbyDistance = userCoordinate.map { distanceFormatter.distance(from: $0, to: photoBoothCoordinate) }
+            return dto.toEntity(brand: brand, nearbyDistance: nearbyDistance)
         }
     }
 

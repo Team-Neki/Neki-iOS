@@ -239,12 +239,54 @@ struct DefaultPhotoBoothRepositoryTests {
         #expect(polygonBodies.first?["userLocation"] as? [String: Double] == ["latitude": 37.4979, "longitude": 127.0276])
         #expect(polygonBodies.last?.keys.contains("userLocation") == false)
     }
+
+    @Test("지역 조회 거리는 응답의 distance 대신 요청에 담은 사용자 위치에서 부스까지 잰 값을 쓴다")
+    func readPhotoBooths_measuresDistanceFromUserCoordinate() async throws {
+        let distanceFormatter = DistanceFormatterStub(distance: GeographicDistance(meters: 123.4))
+        let repository = makeRepository(
+            networkProvider: RecordingNetworkProviderStub(responses: regionResponses(distance: 999)),
+            distanceFormatter: distanceFormatter
+        )
+
+        var photoBooths: [PhotoBooth] = []
+        for try await chunk in await repository.readPhotoBooths(in: gangnamBounds, userCoordinate: userCoordinate) {
+            photoBooths += chunk
+        }
+
+        #expect(photoBooths.map(\.nearbyDistance) == [GeographicDistance(meters: 123.4)])
+        #expect(distanceFormatter.measuredPairs.value == [
+            .init(source: userCoordinate, destination: GeographicCoordinate(latitude: 37.4985, longitude: 127.0281))
+        ])
+    }
+
+    @Test("위치 없이 조회하면 응답에 distance가 있어도 거리를 두지 않는다")
+    func readPhotoBooths_withoutUserCoordinate_hasNoDistance() async throws {
+        let distanceFormatter = DistanceFormatterStub(distance: GeographicDistance(meters: 123.4))
+        let repository = makeRepository(
+            networkProvider: RecordingNetworkProviderStub(responses: regionResponses(distance: 999)),
+            distanceFormatter: distanceFormatter
+        )
+
+        var photoBooths: [PhotoBooth] = []
+        for try await chunk in await repository.readPhotoBooths(in: gangnamBounds, userCoordinate: nil) {
+            photoBooths += chunk
+        }
+
+        #expect(photoBooths.count == 1)
+        #expect(photoBooths.first?.nearbyDistance == nil)
+        #expect(distanceFormatter.measuredPairs.value.isEmpty)
+    }
 }
 
 private extension DefaultPhotoBoothRepositoryTests {
-    func makeRepository(networkProvider: NetworkProvider) -> DefaultPhotoBoothRepository {
+    /// 지역 조회는 사용자 위치가 있으면 거리를 재므로, 거리 계산기도 함께 넣습니다. 따로 주지 않으면 앱과 같은 계산기를 씁니다.
+    func makeRepository(
+        networkProvider: NetworkProvider,
+        distanceFormatter: any DistanceFormatting = PhotoBoothDistanceFormatter()
+    ) -> DefaultPhotoBoothRepository {
         withDependencies {
             $0.networkProvider = networkProvider
+            $0.distanceFormatter = distanceFormatter
         } operation: {
             DefaultPhotoBoothRepository()
         }
@@ -320,6 +362,34 @@ private actor ThrowingNetworkProviderStub: NetworkProvider {
 
     func request<T: Decodable>(endpoint: Endpoint) async throws -> BaseResponseDTO<T> {
         throw error
+    }
+}
+
+/// 받은 두 좌표를 기록하고, 정해 둔 거리를 돌려주는 거리 계산기입니다.
+private final class DistanceFormatterStub: DistanceFormatting, Sendable {
+    struct MeasuredPair: Equatable {
+        let source: GeographicCoordinate
+        let destination: GeographicCoordinate
+    }
+
+    let measuredPairs = LockIsolated<[MeasuredPair]>([])
+    private let distance: GeographicDistance
+
+    init(distance: GeographicDistance) {
+        self.distance = distance
+    }
+
+    func distance(from source: GeographicCoordinate, to destination: GeographicCoordinate) -> GeographicDistance {
+        measuredPairs.withValue { $0.append(MeasuredPair(source: source, destination: destination)) }
+        return distance
+    }
+
+    func distance(from meters: Double) -> GeographicDistance {
+        GeographicDistance(meters: meters)
+    }
+
+    func string(from distance: GeographicDistance) -> String {
+        ""
     }
 }
 

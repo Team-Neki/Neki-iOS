@@ -576,9 +576,12 @@ public struct MapFeature {
                 // 영역 조회는 검색 결과를 대신하므로 검색어와 좁혀 둔 필터 칩을 함께 되돌립니다.
                 clearAppliedSearch(&state)
                 let generation = state.photoBoothFetchContext.begin(in: bounds)
+                // 위치 권한이 있고 현재 위치를 받았을 때만 그 위치에서 가까운 순으로 받습니다. 지도 중심으로 대신하지 않습니다.
+                // 권한을 거둬도 받아 둔 위치는 남아 있으므로 권한을 함께 확인합니다.
+                let userCoordinate = state.isLocationAuthorized ? state.userGeographicCoordinate : nil
 
                 let fetchEffect: Effect<Action> = .run { send in
-                    let stream = try await photoBoothClient.fetchPhotoBooths(bounds: bounds)
+                    let stream = try await photoBoothClient.fetchPhotoBooths(bounds: bounds, userCoordinate: userCoordinate)
                     for try await chunk in stream {
                         try Task.checkCancellation()
                         await send(.photoBoothChunkLoaded(chunk, generation: generation))

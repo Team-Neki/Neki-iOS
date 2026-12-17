@@ -377,6 +377,27 @@ struct MapFeatureTests {
         #expect(store.selectedBooth == searchedPhotoBooth)
     }
 
+    @Test("영역 조회는 위치 권한이 있고 현재 위치를 받았을 때만 그 위치를 넘기고, 권한을 거두면 받아 둔 위치가 있어도 넘기지 않는다")
+    func fetchPhotoBooths_passesUserCoordinateOnlyWithLocationAuthorization() async {
+        let requestedCoordinates = LockIsolated<[GeographicCoordinate?]>([])
+        let store = makeStore {
+            $0.photoBoothClient.fetchPhotoBooths = { _, userCoordinate in
+                requestedCoordinates.withValue { $0.append(userCoordinate) }
+                return AsyncThrowingStream { $0.finish() }
+            }
+        }
+
+        // 현재 위치를 받기 전에는 지도 중심으로 대신하지 않고 위치 없이 조회합니다.
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+        store.send(.updateLocationAuthorization(.authorizedWhenInUse))
+        store.send(.updateUserLocation(.success(userLocation)))
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+        store.send(.updateLocationAuthorization(.denied))
+        await store.send(.fetchPhotoBooths(bounds: gangnamBounds)).finish()
+
+        #expect(requestedCoordinates.value == [nil, userCoordinate, nil])
+    }
+
     @Test("검색 화면을 띄운 채로 탭이 바뀌었다가 돌아오면 검색 화면을 닫고 검색어를 비운다")
     func didEnterTab_whileSearchPresented_dismissesSearch() {
         let store = makeStore()
@@ -1109,7 +1130,7 @@ private extension MapFeatureTests {
                 try await Task.sleep(for: .seconds(60))
                 return []
             }
-            $0.photoBoothClient.fetchPhotoBooths = { _ in AsyncThrowingStream { _ in } }
+            $0.photoBoothClient.fetchPhotoBooths = { _, _ in AsyncThrowingStream { _ in } }
             // 위치 권한을 받으면 위치 추적을 시작하므로 위치를 보내지 않는 스트림으로 둡니다. 위치는 테스트에서 직접 보냅니다.
             $0.mapClient.trackingLocation = { .finished }
             updateDependencies(&$0)
@@ -1133,7 +1154,7 @@ private extension MapFeatureTests {
     /// 지도가 보일 때의 조회에 더해 영역 조회도 바로 끝내는 지도 스토어입니다. 재탐색한 뒤 이펙트가 끝나기를 기다릴 수 있습니다.
     func makeExplorableStore(events: LockIsolated<[MapAnalyticsEvent]> = .init([])) -> StoreOf<MapFeature> {
         makeAppearableStore(events: events) {
-            $0.photoBoothClient.fetchPhotoBooths = { _ in AsyncThrowingStream { $0.finish() } }
+            $0.photoBoothClient.fetchPhotoBooths = { _, _ in AsyncThrowingStream { $0.finish() } }
         }
     }
 

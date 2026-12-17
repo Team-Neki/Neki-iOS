@@ -91,7 +91,7 @@ public final actor DefaultPhotoBoothRepository {
 // MARK: - DefaultPhotoBoothRepository + PhotoBoothRepository
 
 extension DefaultPhotoBoothRepository: PhotoBoothRepository {
-    func readPhotoBooths(in bounds: GeographicBoundingBox) -> AsyncThrowingStream<[PhotoBooth], Error> {
+    func readPhotoBooths(in bounds: GeographicBoundingBox, userCoordinate: GeographicCoordinate?) -> AsyncThrowingStream<[PhotoBooth], Error> {
         let (stream, continuation) = AsyncThrowingStream<[PhotoBooth], Error>.makeStream()
         let task = Task {
             do {
@@ -115,7 +115,7 @@ extension DefaultPhotoBoothRepository: PhotoBoothRepository {
 
                 let photoBooths: [PhotoBooth]
                 do {
-                    photoBooths = try await fetchPhotoBooths(in: requestedBounds, brands: brands)
+                    photoBooths = try await fetchPhotoBooths(in: requestedBounds, userCoordinate: userCoordinate, brands: brands)
                     regionCache.insert(
                         photoBooths,
                         for: requestedBounds,
@@ -371,9 +371,10 @@ private extension DefaultPhotoBoothRepository {
 
     func fetchPhotoBooths(
         in bounds: GeographicBoundingBox,
+        userCoordinate: GeographicCoordinate?,
         brands: [BrandID: PhotoBoothBrand]
     ) async throws -> [PhotoBooth] {
-        let requestDTO = FetchPhotoBoothsDTO.Request(bounds: bounds)
+        let requestDTO = FetchPhotoBoothsDTO.Request(bounds: bounds, userCoordinate: userCoordinate)
         let endpoint = MapEndpoint.polygon(dto: requestDTO)
         let responseDTO: BaseResponseDTO<FetchPhotoBoothsDTO.Response> = try await networkProvider.request(endpoint: endpoint)
         guard let items = responseDTO.data?.photoBooths else { throw NetworkError.responseDecodingError }

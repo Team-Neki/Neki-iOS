@@ -218,12 +218,26 @@ struct DefaultPhotoBoothRepositoryTests {
         let bounds = GeographicBoundingBox(minLatitude: 37.49, minLongitude: 127.02, maxLatitude: 37.51, maxLongitude: 127.04)
 
         var photoBooths: [PhotoBooth] = []
-        for try await chunk in await repository.readPhotoBooths(in: bounds) {
+        for try await chunk in await repository.readPhotoBooths(in: bounds, userCoordinate: nil) {
             photoBooths += chunk
         }
 
         #expect(photoBooths.map(\.id) == ["source:PHOTOISM:1768232303", "source:PHOTOISM:1768232304"])
         #expect(photoBooths.map(\.isFavorite) == [true, false])
+    }
+
+    @Test("영역 조회는 받은 사용자 위치를 요청의 userLocation에 담고, 위치가 없으면 키를 뺀다")
+    func readPhotoBooths_sendsUserCoordinateAsUserLocation() async throws {
+        let networkProvider = RecordingNetworkProviderStub(responses: regionResponses())
+        let repository = makeRepository(networkProvider: networkProvider)
+
+        for try await _ in await repository.readPhotoBooths(in: gangnamBounds, userCoordinate: userCoordinate) {}
+        for try await _ in await repository.readPhotoBooths(in: seochonBounds, userCoordinate: nil) {}
+
+        let polygonBodies = try await networkProvider.requestedBodies(forPath: "/v2/photo-booths/polygon").map { try jsonObject($0) }
+        #expect(polygonBodies.count == 2)
+        #expect(polygonBodies.first?["userLocation"] as? [String: Double] == ["latitude": 37.4979, "longitude": 127.0276])
+        #expect(polygonBodies.last?.keys.contains("userLocation") == false)
     }
 }
 
@@ -234,6 +248,58 @@ private extension DefaultPhotoBoothRepositoryTests {
         } operation: {
             DefaultPhotoBoothRepository()
         }
+    }
+
+    /// 요청 body JSON을 키로 값을 찾을 수 있는 사전으로 되돌립니다. body가 없으면 빈 사전입니다.
+    func jsonObject(_ body: Data?) throws -> [String: Any] {
+        guard let body else { return [:] }
+        return try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    var userCoordinate: GeographicCoordinate {
+        GeographicCoordinate(latitude: 37.4979, longitude: 127.0276)
+    }
+
+    var gangnamBounds: GeographicBoundingBox {
+        GeographicBoundingBox(minLatitude: 37.49, minLongitude: 127.02, maxLatitude: 37.51, maxLongitude: 127.04)
+    }
+
+    /// 강남과 겹치지 않아 지역 캐시를 따로 쓰는 영역입니다.
+    var seochonBounds: GeographicBoundingBox {
+        GeographicBoundingBox(minLatitude: 37.57, minLongitude: 126.96, maxLatitude: 37.59, maxLongitude: 126.98)
+    }
+
+    /// 브랜드 하나와 그 브랜드 부스 하나를 돌려주는 응답입니다. `distance`는 서버가 잰 거리(m)입니다.
+    func regionResponses(distance: Int? = nil) -> [String: String] {
+        [
+            "/photo-booths/brand": """
+            {
+              "resultCode": "D-0",
+              "message": "OK",
+              "data": [{ "id": 1, "name": "포토이즘", "code": "PHOTOISM", "imageUrl": "" }]
+            }
+            """,
+            "/v2/photo-booths/polygon": """
+            {
+              "resultCode": "D-0",
+              "message": "OK",
+              "data": {
+                "items": [
+                  {
+                    "id": "source:PHOTOISM:1768232303",
+                    "brandName": "포토이즘",
+                    "branchName": "강남1호점",
+                    "address": "서울 강남구 강남대로 396",
+                    "longitude": 127.0281,
+                    "latitude": 37.4985,
+                    "distance": \(distance.map(String.init) ?? "null"),
+                    "favorite": false
+                  }
+                ]
+              }
+            }
+            """
+        ]
     }
 }
 
@@ -257,14 +323,20 @@ private actor ThrowingNetworkProviderStub: NetworkProvider {
     }
 }
 
-/// 받은 요청의 경로와 쿼리를 기록하고, 경로마다 준비한 응답 JSON을 돌려주는 스텁입니다.
+/// 받은 요청의 경로·쿼리·body를 기록하고, 경로마다 준비한 응답 JSON을 돌려주는 스텁입니다.
 private actor RecordingNetworkProviderStub: NetworkProvider {
     private let responses: [String: String]
     private(set) var requestedPaths: [String] = []
     private(set) var requestedQueries: [[String: String]?] = []
+    private var requestedBodies: [Data?] = []
 
     init(responses: [String: String]) {
         self.responses = responses
+    }
+
+    /// 그 경로로 보낸 요청의 body(JSON)를 보낸 순서대로 돌려줍니다.
+    func requestedBodies(forPath path: String) -> [Data?] {
+        zip(requestedPaths, requestedBodies).filter { $0.0 == path }.map(\.1)
     }
 
     func requestVoid(endpoint: Endpoint) async throws {
@@ -278,6 +350,7 @@ private actor RecordingNetworkProviderStub: NetworkProvider {
     func request<T: Decodable>(endpoint: Endpoint) async throws -> BaseResponseDTO<T> {
         requestedPaths.append(endpoint.path)
         requestedQueries.append(endpoint.queryParameters)
+        requestedBodies.append(try endpoint.body.map { try JSONEncoder().encode($0) })
         guard let response = responses[endpoint.path] else { throw NetworkError.networkFail }
         return try JSONDecoder().decode(BaseResponseDTO<T>.self, from: Data(response.utf8))
     }

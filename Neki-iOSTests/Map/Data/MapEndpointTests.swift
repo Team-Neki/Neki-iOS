@@ -126,7 +126,7 @@ struct MapEndpointTests {
     func mapEndpoints_requestPhotoBoothsAndFavoritesFromV2() {
         let bounds = GeographicBoundingBox(minLatitude: 37.49, minLongitude: 127.02, maxLatitude: 37.51, maxLongitude: 127.04)
         let endpoints: [(endpoint: MapEndpoint, path: String)] = [
-            (.polygon(dto: .init(bounds: bounds)), "/v2/photo-booths/polygon"),
+            (.polygon(dto: .init(bounds: bounds, userCoordinate: nil)), "/v2/photo-booths/polygon"),
             (.point(dto: .init(longitude: 127.0276, latitude: 37.4979, radiusInMeters: 1000)), "/v2/photo-booths/point"),
             (.fetchFavorites, "/v2/photo-booths/favorite"),
             (.fetchBrands, "/photo-booths/brand"),
@@ -136,6 +136,38 @@ struct MapEndpointTests {
         for (endpoint, path) in endpoints {
             #expect(endpoint.path == path)
         }
+    }
+
+    @Test("영역 조회는 영역을 닫힌 다각형으로, 사용자 위치를 userLocation으로 담아 POST로 요청한다")
+    func polygon_sendsClosedPolygonAndUserLocation() throws {
+        let bounds = GeographicBoundingBox(minLatitude: 37.49, minLongitude: 127.02, maxLatitude: 37.51, maxLongitude: 127.04)
+        let endpoint = MapEndpoint.polygon(dto: .init(
+            bounds: bounds,
+            userCoordinate: GeographicCoordinate(latitude: 37.4979, longitude: 127.0276)
+        ))
+
+        #expect(endpoint.method == .post)
+        let expectedBody: [String: Any] = [
+            "coordinates": [
+                ["latitude": 37.51, "longitude": 127.02],
+                ["latitude": 37.51, "longitude": 127.04],
+                ["latitude": 37.49, "longitude": 127.04],
+                ["latitude": 37.49, "longitude": 127.02],
+                ["latitude": 37.51, "longitude": 127.02]
+            ],
+            "brandIds": [Int](),
+            "userLocation": ["latitude": 37.4979, "longitude": 127.0276]
+        ]
+        #expect(try bodyObject(of: endpoint) == expectedBody as NSDictionary)
+    }
+
+    @Test("사용자 위치를 모르면 영역 조회 요청에서 userLocation 키를 뺀다")
+    func polygon_withoutUserLocation_omitsUserLocation() throws {
+        let bounds = GeographicBoundingBox(minLatitude: 37.49, minLongitude: 127.02, maxLatitude: 37.51, maxLongitude: 127.04)
+        let endpoint = MapEndpoint.polygon(dto: .init(bounds: bounds, userCoordinate: nil))
+
+        let body = try bodyObject(of: endpoint)
+        #expect(Set(body.allKeys.compactMap { $0 as? String }) == ["coordinates", "brandIds"])
     }
 
     @Test("즐겨찾기 변경은 문자열 부스 ID를 V2 경로에 그대로 담아 PATCH로 요청한다")

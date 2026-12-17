@@ -10,9 +10,12 @@ import Dependencies
 
 protocol PhotoBoothRepository {
     /// 특정 지도 영역 내의 포토부스 목록을 가져옵니다.
-    /// - Parameter bounds: 조회 시점의 지리적 영역
-    /// - Returns: 조회 영역을 포함하는 포토부스 배열 스트림. 조회 실패는 스트림을 순회할 때 전달됩니다.
-    func readPhotoBooths(in bounds: GeographicBoundingBox) async -> AsyncThrowingStream<[PhotoBooth], Error>
+    /// - Parameters:
+    ///   - bounds: 조회 시점의 지리적 영역
+    ///   - userCoordinate: 가까운 순 정렬과 거리의 기준이 되는 사용자 현재 위치. 위치를 알 수 없으면 `nil`을 전달합니다.
+    /// - Returns: 조회 영역을 포함하는 포토부스 배열 스트림. 서버 순서를 유지하며, 위치가 있으면 가까운 순이고 없으면 브랜드, 지점 이름 순입니다.
+    ///   조회 실패는 스트림을 순회할 때 전달됩니다.
+    func readPhotoBooths(in bounds: GeographicBoundingBox, userCoordinate: GeographicCoordinate?) async -> AsyncThrowingStream<[PhotoBooth], Error>
 
     /// 특정 포토부스의 즐겨찾기 상태를 변경합니다.
     /// - Parameters:

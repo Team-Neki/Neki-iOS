@@ -33,6 +33,7 @@ jobs:
       - name: 미배정 Job 재실행
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_API_RETRY_SECONDS: 30
           DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
           DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
           DELIVERY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}

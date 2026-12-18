@@ -18,7 +18,7 @@ if [ "${DISCORD_DRY_RUN:-false}" = "true" ]; then
   exit 0
 fi
 
-curl --fail-with-body --silent --show-error --max-time 30 \
+curl --fail-with-body --silent --show-error --retry 2 --connect-timeout 10 --max-time 30 \
   -H "Content-Type: application/json" \
   -X POST \
   -d "$payload" \

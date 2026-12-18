@@ -1,0 +1,40 @@
+name: 배포 자동 복구 (직접 실행하지 않음)
+
+# Runner를 배정받지 못해 시작하지 못한 배포만 다시 요청합니다.
+# 재실행은 실행이 끝난 뒤에만 가능하므로 배포 워크플로 안에 둘 수 없습니다.
+on:
+  workflow_run:
+    workflows:
+      - Neki-iOS 배포 및 버전 관리
+    types:
+      - completed
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+jobs:
+  recover:
+    name: Runner 미배정 복구
+    # 자동 복구가 요청한 재실행은 먼저 시작된 복구 Job이 계속 관리합니다.
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.triggering_actor.login != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: 미배정 Job 재실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
+          DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DELIVERY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: scripts/ci/recover_delivery.sh

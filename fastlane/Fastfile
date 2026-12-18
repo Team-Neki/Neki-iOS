@@ -62,27 +62,50 @@ def find_app_store_connect_app!(configuration)
 end
 
 def fetch_build_snapshot(app:, version:, build_number:)
-  upload = Spaceship::ConnectAPI::BuildUpload.all(
+  uploads = Spaceship::ConnectAPI::BuildUpload.all(
     app_id: app.id,
     version: version,
     build_number: build_number
-  ).first
+  )
   build = Spaceship::ConnectAPI::Build.all(
     app_id: app.id,
     version: version,
     build_number: build_number,
     platform: Spaceship::ConnectAPI::Platform::IOS
   ).first
-  upload_state = upload&.state
   # API는 상태를 오류 목록과 함께 객체로 반환할 수 있습니다.
-  upload_state = upload_state["state"] if upload_state.is_a?(Hash)
+  upload_states = uploads.map { |upload| upload.state.is_a?(Hash) ? upload.state["state"] : upload.state }
 
   BuildProcessing::Snapshot.new(
-    upload_state: upload_state,
+    upload_state: BuildProcessing.select_upload_state(upload_states),
     processing_state: build&.processing_state,
     internal_state: build&.build_beta_detail&.internal_build_state,
     external_state: build&.build_beta_detail&.external_build_state
   )
+end
+
+def find_app_store_version(app:, version:)
+  app.get_app_store_versions(
+    filter: { versionString: version, platform: Spaceship::ConnectAPI::Platform::IOS }
+  ).first
+end
+
+# 제출 요청의 성공만으로 판단하지 않고 같은 빌드가 실제 심사 단계로 넘어갔는지 확인합니다.
+def require_submitted_version!(app:, version:, build_number:)
+  20.times do |index|
+    sleep(15) if index.positive?
+    begin
+      current = find_app_store_version(app: app, version: version)
+      state = current&.app_version_state
+      UI.message("#{version}(#{build_number}) 심사 상태=#{state || '조회 안 됨'}")
+      next unless BuildProcessing::SUBMITTED_VERSION_STATES.include?(state)
+      return if current.build&.version == build_number
+    rescue StandardError => error
+      UI.important("심사 상태 조회 실패: #{error.message}")
+    end
+  end
+
+  UI.user_error!("심사 제출을 요청했지만 #{version}(#{build_number}) 빌드의 제출 상태를 확인하지 못했습니다. App Store Connect를 확인해 주세요.")
 end
 
 def require_semantic_version!(version)
@@ -337,6 +360,18 @@ platform :ios do
 
     api_key = prepare_distribution(configuration: configuration)
 
+    if distribution_destination == "app_store_review"
+      # 이미 심사 중이거나 출시된 버전은 새 빌드로 제출할 수 없으므로 업로드 전에 중단합니다.
+      app = find_app_store_connect_app!(configuration)
+      version = with_apple_agreement_guidance { find_app_store_version(app: app, version: marketing_version) }
+      action = BuildProcessing.review_action(
+        version_state: version&.app_version_state, selected_build: nil, build_number: nil
+      )
+      unless action == :submit
+        UI.user_error!("#{marketing_version} 버전은 이미 심사 단계(#{version.app_version_state})에 있어 새 빌드를 제출할 수 없습니다")
+      end
+    end
+
     # 원격 TestFlight 상태를 기준으로 현재 버전에서 충돌하지 않는 빌드 번호를 계산합니다.
     latest_build = with_apple_agreement_guidance do
       latest_testflight_build_number(
@@ -433,13 +468,17 @@ platform :ios do
     for_testflight = distribution_destination == "testflight"
 
     api_key = authenticate_app_store_connect
-    app = find_app_store_connect_app!(configuration)
+    app = nil
 
     notify_delay = lambda do
       UI.important("빌드 처리가 15분을 넘겼습니다. 60분까지 계속 확인합니다.")
       script = DeploymentConfiguration.resolve_project_path("scripts/ci/send_processing_delay_notification.sh")
       # 알림 실패가 처리 결과를 바꾸지 않도록 오류를 기록만 합니다.
-      sh(script, error_callback: ->(_) { UI.important("처리 지연 알림 전송에 실패했습니다") })
+      begin
+        sh(script, error_callback: ->(_) { UI.important("처리 지연 알림 전송에 실패했습니다") })
+      rescue StandardError => error
+        UI.important("처리 지연 알림 전송에 실패했습니다: #{error.message}")
+      end
     end
 
     result = with_apple_agreement_guidance do
@@ -447,7 +486,13 @@ platform :ios do
         require_internal_testing: for_testflight,
         log: ->(message) { UI.message("#{marketing_version}(#{build_number}) #{message}") },
         on_delay: notify_delay
-      ) { fetch_build_snapshot(app: app, version: marketing_version, build_number: build_number) }
+      ) do
+        # 앱 조회의 일시 오류도 처리 상태 조회와 같은 기준으로 다시 시도합니다.
+        # 계약 오류는 재시도하지 않도록 안내 메시지로 바꾸기 전의 예외를 그대로 전달합니다.
+        app ||= Spaceship::ConnectAPI::App.find(configuration.fetch(:app_identifier)) ||
+                raise("App Store Connect app was not found: #{configuration.fetch(:app_identifier)}")
+        fetch_build_snapshot(app: app, version: marketing_version, build_number: build_number)
+      end
     end
     export_github_output("processing_state", result)
 
@@ -472,7 +517,7 @@ platform :ios do
         skip_waiting_for_build_processing: true
       }
       testflight_options[:changelog] = release_notes unless release_notes.empty?
-      upload_to_testflight(**testflight_options)
+      with_apple_agreement_guidance { upload_to_testflight(**testflight_options) }
     end
 
     UI.success("#{marketing_version}(#{build_number}) 빌드의 처리가 정상 완료됐습니다")
@@ -494,17 +539,31 @@ platform :ios do
     api_key = authenticate_app_store_connect
     app = find_app_store_connect_app!(configuration)
 
+    version = with_apple_agreement_guidance { find_app_store_version(app: app, version: marketing_version) }
+    selected_build = version&.build&.version
+    action = BuildProcessing.review_action(
+      version_state: version&.app_version_state, selected_build: selected_build, build_number: build_number
+    )
+
     # 재실행 시 같은 빌드를 중복 제출하지 않고, 다른 빌드가 제출된 상태는 명확히 실패시킵니다.
-    version = app.get_app_store_versions(
-      filter: { versionString: marketing_version, platform: Spaceship::ConnectAPI::Platform::IOS }
-    ).first
-    if version && BuildProcessing::SUBMITTED_VERSION_STATES.include?(version.app_version_state)
-      submitted_build = version.build&.version
-      if submitted_build == build_number
-        UI.success("#{marketing_version}(#{build_number}) 빌드는 이미 심사에 제출되어 있습니다")
-        next
+    case action
+    when :already_submitted
+      UI.success("#{marketing_version}(#{build_number}) 빌드는 이미 심사에 제출되어 있습니다")
+      next
+    when :conflict
+      UI.user_error!("#{marketing_version} 버전은 다른 빌드(#{selected_build.inspect})로 이미 심사 단계에 있습니다")
+    when :resume
+      submission = app.get_ready_review_submission(
+        platform: Spaceship::ConnectAPI::Platform::IOS, includes: "items"
+      )
+      # 이 버전 외의 항목이 함께 제출되지 않도록 항목이 하나일 때만 이어서 제출합니다.
+      unless submission && Array(submission.items).length == 1
+        UI.user_error!("제출 전 심사 항목을 특정할 수 없습니다. App Store Connect에서 심사 항목을 확인한 뒤 직접 제출해 주세요.")
       end
-      UI.user_error!("#{marketing_version} 버전은 다른 빌드(#{submitted_build.inspect})로 이미 제출되어 있습니다")
+      with_apple_agreement_guidance { submission.submit_for_review }
+      require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
+      UI.success("중단됐던 #{marketing_version}(#{build_number}) 심사 제출을 완료했습니다")
+      next
     end
 
     # 입력된 한국어 릴리즈 노트만 반영하고 수동 출시 방식으로 심사를 제출합니다.
@@ -526,5 +585,6 @@ platform :ios do
     }
     app_store_options[:release_notes] = { "ko" => release_notes } unless release_notes.empty?
     with_apple_agreement_guidance { upload_to_app_store(**app_store_options) }
+    require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
   end
 end

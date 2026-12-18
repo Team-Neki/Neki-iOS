@@ -65,4 +65,27 @@ rescue RuntimeError
   expect("agreement error calls", calls, 1)
 end
 
+expect("outage under ten minutes", simulate { |now| now < 540 ? raise("503") : snapshot }, [:ready, [], 540])
+
+ProgramLicenseAgreementUpdated = Class.new(StandardError)
+expect("agreement class", BuildProcessing.agreement_error?(ProgramLicenseAgreementUpdated.new("x")), true)
+expect("other error", BuildProcessing.agreement_error?(StandardError.new("503")), false)
+
+expect("no upload", BuildProcessing.select_upload_state([]), nil)
+expect("failed upload", BuildProcessing.select_upload_state(["FAILED"]), "FAILED")
+expect("prefers active upload", BuildProcessing.select_upload_state(%w[FAILED COMPLETE]), "COMPLETE")
+
+def review(state, selected)
+  BuildProcessing.review_action(version_state: state, selected_build: selected, build_number: "2")
+end
+expect("new version", review(nil, nil), :submit)
+expect("editable version", review("PREPARE_FOR_SUBMISSION", "1"), :submit)
+expect("rejected version", review("REJECTED", "2"), :submit)
+expect("interrupted submission", review("READY_FOR_REVIEW", "2"), :resume)
+expect("other build ready", review("READY_FOR_REVIEW", "1"), :conflict)
+BuildProcessing::SUBMITTED_VERSION_STATES.each do |state|
+  expect("#{state} same build", review(state, "2"), :already_submitted)
+  expect("#{state} other build", review(state, "1"), :conflict)
+end
+
 puts "Build processing: all scenarios passed"

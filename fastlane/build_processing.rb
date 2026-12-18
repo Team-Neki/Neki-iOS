@@ -80,6 +80,7 @@ module BuildProcessing
         consecutive_errors = 0
         log.call(snapshot.to_s)
         result = evaluate(snapshot, require_internal_testing: require_internal_testing)
+        # 제한은 기다리는 시간이므로, 마지막 조회에서 결과가 확정되면 미확인으로 바꾸지 않습니다.
         return result unless result == :pending
       rescue StandardError => error
         consecutive_errors += 1

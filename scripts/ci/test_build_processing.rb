@@ -47,6 +47,7 @@ pending = snapshot(processing: "PROCESSING")
 expect("normal", simulate { |now| now < 240 ? pending : snapshot }, [:ready, [], 240])
 expect("delayed", simulate { |now| now < 1200 ? pending : snapshot }, [:ready, [900], 1200])
 expect("unconfirmed", simulate { pending }, [:unconfirmed, [900], 3600])
+expect("confirmed by the final query", simulate { |now| now < 3600 ? pending : snapshot }, [:ready, [900], 3600])
 expect("transient errors", simulate { |now| now < 120 ? raise("503") : snapshot }, [:ready, [], 120])
 
 calls = 0

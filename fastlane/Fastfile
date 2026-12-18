@@ -90,6 +90,21 @@ def find_app_store_version(app:, version:)
   ).first
 end
 
+# 다른 버전이나 항목이 제출되지 않도록 심사 초안에 이 버전만 있는지 확인합니다.
+def find_review_submission_for!(app:, version:)
+  submission = app.get_ready_review_submission(platform: Spaceship::ConnectAPI::Platform::IOS)
+  items = if submission
+            Spaceship::ConnectAPI::ReviewSubmissionItem.all(
+              review_submission_id: submission.id, includes: "appStoreVersion"
+            )
+          else
+            []
+          end
+  return submission if items.length == 1 && items.first.app_store_version&.id == version.id
+
+  UI.user_error!("제출할 심사 항목을 특정할 수 없습니다. App Store Connect에서 심사 항목을 확인한 뒤 직접 제출해 주세요.")
+end
+
 # 제출 요청의 성공만으로 판단하지 않고 같은 빌드가 실제 심사 단계로 넘어갔는지 확인합니다.
 def require_submitted_version!(app:, version:, build_number:)
   20.times do |index|
@@ -101,6 +116,8 @@ def require_submitted_version!(app:, version:, build_number:)
       next unless BuildProcessing::SUBMITTED_VERSION_STATES.include?(state)
       return if current.build&.version == build_number
     rescue StandardError => error
+      raise if BuildProcessing.agreement_error?(error)
+
       UI.important("심사 상태 조회 실패: #{error.message}")
     end
   end
@@ -553,15 +570,18 @@ platform :ios do
     when :conflict
       UI.user_error!("#{marketing_version} 버전은 다른 빌드(#{selected_build.inspect})로 이미 심사 단계에 있습니다")
     when :resume
-      submission = app.get_ready_review_submission(
-        platform: Spaceship::ConnectAPI::Platform::IOS, includes: "items"
-      )
-      # 이 버전 외의 항목이 함께 제출되지 않도록 항목이 하나일 때만 이어서 제출합니다.
-      unless submission && Array(submission.items).length == 1
-        UI.user_error!("제출 전 심사 항목을 특정할 수 없습니다. App Store Connect에서 심사 항목을 확인한 뒤 직접 제출해 주세요.")
+      with_apple_agreement_guidance do
+        # 일반 제출과 같은 사전 검사를 거친 뒤, 제출 직전에 심사 항목을 확인합니다.
+        precheck(
+          api_key: api_key,
+          app_identifier: configuration.fetch(:app_identifier),
+          default_rule_level: :warn,
+          include_in_app_purchases: false
+        )
+        submission = find_review_submission_for!(app: app, version: version)
+        submission.submit_for_review
+        require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
       end
-      with_apple_agreement_guidance { submission.submit_for_review }
-      require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
       UI.success("중단됐던 #{marketing_version}(#{build_number}) 심사 제출을 완료했습니다")
       next
     end
@@ -584,7 +604,9 @@ platform :ios do
       force: true
     }
     app_store_options[:release_notes] = { "ko" => release_notes } unless release_notes.empty?
-    with_apple_agreement_guidance { upload_to_app_store(**app_store_options) }
-    require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
+    with_apple_agreement_guidance do
+      upload_to_app_store(**app_store_options)
+      require_submitted_version!(app: app, version: marketing_version, build_number: build_number)
+    end
   end
 end

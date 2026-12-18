@@ -6,15 +6,16 @@
 source "$(dirname "${BASH_SOURCE[0]}")/github_api.sh"
 
 MAX_AUTOMATIC_RETRIES=3
+UNASSIGNED_MESSAGE="was not acquired by Runner"
 
-# Job이 끝난 직후에는 주석이 아직 조회되지 않을 수 있어 비어 있으면 잠시 후 다시 확인합니다.
+# Job이 끝난 직후에는 주석의 일부만 조회될 수 있어 미배정 메시지가 없으면 잠시 후 다시 확인합니다.
 fetch_job_annotations() {
   local job_id="$1"
   local attempt annotations
   for attempt in 1 2 3; do
     annotations="$(github_get --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations?per_page=100" \
       --jq '.[] | select(.annotation_level == "failure") | .message')" || return 1
-    if [ -n "$annotations" ] || [ "$attempt" -eq 3 ]; then break; fi
+    if [[ "$annotations" == *"$UNASSIGNED_MESSAGE"* ]] || [ "$attempt" -eq 3 ]; then break; fi
     sleep "${GITHUB_API_RETRY_SECONDS:-5}"
   done
   printf '%s\n' "$annotations"
@@ -36,7 +37,7 @@ attempt_is_unassigned() {
   while read -r job_id step_count; do
     if [ "$step_count" != "0" ]; then return 1; fi
     annotations="$(fetch_job_annotations "$job_id")" || return 2
-    if [[ "$annotations" != *"was not acquired by Runner"* ]]; then return 1; fi
+    if [[ "$annotations" != *"$UNASSIGNED_MESSAGE"* ]]; then return 1; fi
   done <<< "$failed_jobs"
 }
 

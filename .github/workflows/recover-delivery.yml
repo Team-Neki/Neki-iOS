@@ -17,10 +17,11 @@ permissions:
 jobs:
   recover:
     name: Runner 미배정 복구
-    # 자동 복구가 요청한 재실행은 먼저 시작된 복구 Job이 계속 관리합니다.
-    if: >-
-      github.event.workflow_run.conclusion != 'success' &&
-      github.event.workflow_run.triggering_actor.login != 'github-actions[bot]'
+    if: github.event.workflow_run.conclusion != 'success'
+    # 같은 배포는 한 Job만 관리하고, 그 Job이 시간 초과 등으로 끝나면 대기하던 Job이 이어받습니다.
+    concurrency:
+      group: recover-delivery-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 355
 

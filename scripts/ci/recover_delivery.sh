@@ -12,19 +12,58 @@ run_path="repos/$GITHUB_REPOSITORY/actions/runs/$DELIVERY_RUN_ID"
 attempt="$DELIVERY_RUN_ATTEMPT"
 
 fetch_run_state() {
-  github_get "$run_path" --jq '"\(.run_attempt) \(.status)"'
+  github_get "$run_path" --jq '"\(.run_attempt) \(.status) \(.triggering_actor.login)"'
 }
 
-# 요청이 접수된 뒤 응답만 실패했을 수 있으므로 시도 번호를 확인하고 다시 요청합니다.
+is_waiting_state() {
+  [[ "$1" == "$attempt completed "* ]]
+}
+
+# 더 최신 실행이 있으면 0, 없으면 1, 확인하지 못하면 2를 반환합니다.
+has_newer_run() {
+  local latest_number
+  latest_number="$(github_get "repos/$GITHUB_REPOSITORY/actions/workflows/$DELIVERY_WORKFLOW_ID/runs?per_page=1" \
+    --jq '.workflow_runs[0].run_number')" || return 2
+  [ "$latest_number" -gt "$DELIVERY_RUN_NUMBER" ]
+}
+
+# 대기하는 동안에도 상태를 확인해, 사용자가 재실행하면 다음 복구 Job이 바로 이어받도록 종료합니다.
+wait_before_rerun() {
+  local remaining="$1"
+  local step state
+  while [ "$remaining" -gt 0 ]; do
+    step="$poll_seconds"
+    if [ "$step" -lt 1 ] || [ "$step" -gt "$remaining" ]; then step="$remaining"; fi
+    sleep "$step"
+    remaining=$((remaining - step))
+    state="$(fetch_run_state)" || continue
+    if ! is_waiting_state "$state"; then return 1; fi
+  done
+}
+
+# 접수되면 0, 실패하거나 결과를 알 수 없으면 1, 사용자의 재실행이나 새 배포에 양보하면 2를 반환합니다.
 request_rerun() {
-  local try state
+  local try state status
   for try in 1 2 3; do
+    # 응답만 실패했을 수 있으므로 매번 상태를 확인하고, 알 수 없으면 다시 요청하지 않습니다.
+    state="$(fetch_run_state)" || return 1
+    if ! is_waiting_state "$state"; then
+      if [ "$try" -gt 1 ] && [[ "$state" == "$((attempt + 1)) "*" github-actions[bot]" ]]; then return 0; fi
+      return 2
+    fi
+    status=0
+    has_newer_run || status=$?
+    if [ "$status" -eq 0 ]; then return 2; fi
+    if [ "$status" -eq 2 ]; then return 1; fi
+
     if gh api --method POST "$run_path/rerun-failed-jobs" --silent; then return 0; fi
     sleep "${GITHUB_API_RETRY_SECONDS:-5}"
-    state="$(fetch_run_state)" || continue
-    if [ "$state" != "$attempt completed" ]; then return 0; fi
   done
-  return 1
+
+  state="$(fetch_run_state)" || return 1
+  if is_waiting_state "$state"; then return 1; fi
+  if [[ "$state" == "$((attempt + 1)) "*" github-actions[bot]" ]]; then return 0; fi
+  return 2
 }
 
 # 현재 시도가 끝나면 0, 사용자가 더 새로운 시도를 시작했으면 1을 반환합니다.
@@ -35,11 +74,18 @@ wait_for_attempt() {
     sleep "$poll_seconds"
     state="$(fetch_run_state)" || continue
     if [ "${state%% *}" -gt "$attempt" ]; then return 1; fi
-    if [ "$state" = "$attempt completed" ]; then return 0; fi
+    if is_waiting_state "$state"; then return 0; fi
   done
 }
 
 while true; do
+  # 앞선 복구 Job을 기다리는 동안 이미 다음 시도로 넘어갔을 수 있습니다.
+  state="$(fetch_run_state)"
+  if ! is_waiting_state "$state"; then
+    echo "시도 ${attempt} 이후의 재실행이 있어 자동 복구를 종료합니다."
+    exit 0
+  fi
+
   streak="$(count_unassigned_streak "$DELIVERY_RUN_ID" "$attempt")"
   if [ "$streak" -eq 0 ]; then
     echo "시도 ${attempt}은(는) Runner 미배정으로 끝나지 않았으므로 자동 복구를 마칩니다."
@@ -52,23 +98,19 @@ while true; do
 
   delay="${retry_delays[$((streak - 1))]}"
   echo "Runner 미배정 ${streak}회째: ${delay}초 뒤 재실행을 요청합니다."
-  sleep "$delay"
-
-  # 기다리는 동안 사용자가 재실행했거나 새 배포를 시작했다면 오래된 요청을 되살리지 않습니다.
-  state="$(fetch_run_state)"
-  if [ "$state" != "$attempt completed" ]; then
-    echo "이미 다른 재실행이 시작되어 자동 복구를 종료합니다."
-    exit 0
-  fi
-  latest_number="$(github_get "repos/$GITHUB_REPOSITORY/actions/workflows/$DELIVERY_WORKFLOW_ID/runs?per_page=1" \
-    --jq '.workflow_runs[0].run_number')"
-  if [ "$latest_number" -gt "$DELIVERY_RUN_NUMBER" ]; then
-    echo "::notice::더 최신 배포 실행이 있어 자동 복구를 종료합니다."
+  if ! wait_before_rerun "$delay"; then
+    echo "대기 중 다른 재실행이 시작되어 자동 복구를 종료합니다."
     exit 0
   fi
 
-  if ! request_rerun; then
-    echo "::error::재실행 요청에 실패했습니다. 실패한 Job을 직접 다시 실행해 주세요."
+  status=0
+  request_rerun || status=$?
+  if [ "$status" -eq 2 ]; then
+    echo "::notice::다른 재실행이나 더 최신 배포 실행이 있어 자동 복구를 종료합니다."
+    exit 0
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "::error::재실행 요청을 확인하지 못했습니다. 실행 상태를 확인한 뒤 필요하면 실패한 Job을 직접 다시 실행해 주세요."
     exit 1
   fi
   attempt=$((attempt + 1))

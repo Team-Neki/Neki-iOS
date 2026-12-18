@@ -27,9 +27,15 @@ while [ "$#" -gt 0 ]; do
 done
 case "$path" in
   */rerun-failed-jobs)
+    echo post >> "$FIXTURE/posts"
+    # 요청이 실패하는 동안 사용자의 재실행, 새 배포, 조회 장애가 발생한 상황입니다.
+    if [ -f "$FIXTURE/user_rerun_on_post" ]; then echo 2 > "$FIXTURE/current"; echo user > "$FIXTURE/actor"; exit 1; fi
+    if [ -f "$FIXTURE/newer_run_on_post" ]; then echo '{"workflow_runs":[{"run_number":11}]}' > "$FIXTURE/latest.json"; exit 1; fi
+    if [ -f "$FIXTURE/outage_on_post" ]; then echo 99 > "$FIXTURE/get_failures"; exit 1; fi
     if [ -f "$FIXTURE/post_rejected" ]; then exit 1; fi
     next=$(($(cat "$FIXTURE/current") + 1))
     echo "$next" > "$FIXTURE/current"
+    echo 'github-actions[bot]' > "$FIXTURE/actor"
     echo "$next" >> "$FIXTURE/reruns"
     # 재실행 직후 사용자가 더 새로운 시도를 시작한 상황입니다.
     if [ -f "$FIXTURE/takeover" ]; then echo $((next + 1)) > "$FIXTURE/current"; fi
@@ -45,7 +51,7 @@ case "$path" in
     ;;
   */workflows/*) file="$FIXTURE/latest.json" ;;
   */actions/runs/*)
-    printf '{"run_attempt":%s,"status":"completed"}' "$(cat "$FIXTURE/current")" > "$FIXTURE/run.json"
+    printf '{"run_attempt":%s,"status":"completed","triggering_actor":{"login":"%s"}}' "$(cat "$FIXTURE/current")" "$(cat "$FIXTURE/actor")" > "$FIXTURE/run.json"
     file="$FIXTURE/run.json"
     ;;
 esac
@@ -62,6 +68,7 @@ fixture() {
   export FIXTURE GITHUB_OUTPUT="$FIXTURE/output"
   touch "$GITHUB_OUTPUT" "$FIXTURE/reruns"
   echo 1 > "$FIXTURE/current"
+  echo user > "$FIXTURE/actor"
   echo '{"workflow_runs":[{"run_number":10}]}' > "$FIXTURE/latest.json"
   echo '[{"annotation_level":"notice","message":"Due to capacity constraints"},{"annotation_level":"failure","message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]' > "$FIXTURE/annotations_7.json"
   echo '[{"annotation_level":"failure","message":"The run was canceled by @user."}]' > "$FIXTURE/annotations_8.json"
@@ -79,7 +86,11 @@ expect() {
     exit 1
   fi
 }
-recover() { "$SCRIPT_DIR/recover_delivery.sh" > "$FIXTURE/log"; tr '\n' ' ' < "$FIXTURE/reruns"; }
+# 하위 스크립트의 실패가 출력 비교에 가려지지 않도록 종료 상태를 결과에 포함합니다.
+recover() {
+  "$SCRIPT_DIR/recover_delivery.sh" > "$FIXTURE/log" || { echo "exit=$?"; return; }
+  tr '\n' ' ' < "$FIXTURE/reruns"
+}
 
 fixture; jobs 1 "$passed,$unassigned"; jobs 2 "$passed"
 expect "recovers after one rerun" "$(recover)" "2 "
@@ -105,8 +116,22 @@ expect "does not repeat an accepted rerun" "$(recover)" "2 "
 fixture; jobs 1 "$unassigned"; touch "$FIXTURE/takeover"
 expect "yields to a user rerun while watching" "$(recover)" "2 "
 fixture; jobs 1 "$unassigned"; touch "$FIXTURE/post_rejected"
-if "$SCRIPT_DIR/recover_delivery.sh" > "$FIXTURE/log" 2>&1; then echo "rejected rerun must fail" >&2; exit 1; fi
+expect "reports a rejected rerun" "$(recover)" "exit=1"
 grep -q '직접 다시 실행' "$FIXTURE/log"
+posts() { wc -l < "$FIXTURE/posts" | tr -d ' '; }
+fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; touch "$FIXTURE/user_rerun_on_post"
+expect "yields when the user reruns during a failed request" "$(recover)" ""
+expect "does not request again after a user rerun" "$(posts)" "1"
+fixture; jobs 1 "$unassigned"; touch "$FIXTURE/newer_run_on_post"
+expect "yields to a newer delivery before retrying" "$(recover)" ""
+expect "does not request again after a newer delivery" "$(posts)" "1"
+fixture; jobs 1 "$unassigned"; touch "$FIXTURE/outage_on_post"
+expect "fails when the request result is unknown" "$(recover)" "exit=1"
+expect "does not request again in an unknown state" "$(posts)" "1"
+fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; jobs 3 "$passed"; echo 2 > "$FIXTURE/current"
+expect "hands over to the next recovery job" "$(DELIVERY_RUN_ATTEMPT=2 recover)" "3 "
+fixture; jobs 1 "$unassigned"; jobs 2 "$passed"
+expect "waits before requesting" "$(RECOVERY_DELAYS_SECONDS="1 1 1" recover)" "2 "
 # 업로드 후 처리 확인 Job이 미배정된 경우도 같은 기준으로 복구합니다.
 processing_unassigned='{"id":7,"conclusion":"cancelled","labels":["ubuntu-latest"],"steps":[]}'
 skipped='{"id":6,"conclusion":"skipped","labels":["ubuntu-latest"],"steps":[]}'
@@ -114,7 +139,10 @@ running='{"id":5,"conclusion":null,"labels":["ubuntu-latest"],"steps":[]}'
 fixture; jobs 1 "$unassigned"; jobs 2 "$passed,$processing_unassigned,$skipped"; jobs 3 "$passed"
 expect "recovers an unassigned follow-up job" "$(recover)" "2 3 "
 
-report() { GITHUB_RUN_ATTEMPT="$1" "$SCRIPT_DIR/report_runner_issue.sh"; cat "$GITHUB_OUTPUT"; }
+report() {
+  GITHUB_RUN_ATTEMPT="$1" "$SCRIPT_DIR/report_runner_issue.sh" || { echo "exit=$?"; return; }
+  cat "$GITHUB_OUTPUT"
+}
 fixture; jobs 1 "$unassigned"
 expect "reports retrying" "$(report 1)" "runner_issue=retrying"
 fixture; jobs 1 "$passed,$unassigned,$skipped,$running"

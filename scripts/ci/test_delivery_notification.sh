@@ -21,6 +21,11 @@ render_notification() {
     PREPARE_RESULT=success \
     DEVELOPMENT_DELIVERY_RESULT=success \
     PRODUCTION_DELIVERY_RESULT=success \
+    DEVELOPMENT_PROCESSING_RESULT=success \
+    PRODUCTION_PROCESSING_RESULT=success \
+    PRODUCTION_DESTINATION=testflight \
+    PRODUCTION_REVIEW_RESULT=skipped \
+    RUNNER_ISSUE=none \
     DEVELOPMENT_POLICY_RESULT=skipped \
     PRODUCTION_POLICY_RESULT=skipped \
     ACTION_ACTOR=ci-tester \
@@ -74,7 +79,7 @@ assert_layout \
   "$partial_title" \
   '["📦 작업 대상","🧪 입력 검증","🟣 Neki-dev","⚙️ 실행 설정"]' \
   "$payload"
-jq -e '.embeds[0].fields[] | select(.name == "🟣 Neki-dev") | .value | contains("앱 배포") and contains("버전 정책")' \
+jq -e '.embeds[0].fields[] | select(.name == "🟣 Neki-dev") | .value | contains("앱 업로드") and contains("Apple 처리") and contains("버전 정책")' \
   <<< "$payload" > /dev/null
 
 payload="$(render_notification \
@@ -119,5 +124,42 @@ assert_layout \
   "$failure_title" \
   '["📦 작업 대상","🧪 입력 검증","⚙️ 실행 설정"]' \
   "$payload"
+
+assert_result() {
+  local scenario="$1"
+  local title="$2"
+  local color="$3"
+  local text="$4"
+  local payload="$5"
+  jq -e --arg title "$title" --argjson color "$color" --arg text "$text" \
+    '.embeds[0] | (.title | contains($title)) and .color == $color and ([.fields[].value] | join("\n") | contains($text))' \
+    <<< "$payload" > /dev/null || {
+      echo "Notification result failed: $scenario" >&2
+      return 1
+    }
+}
+
+yellow=16705372
+red=15548997
+green=5763719
+production_deploy=(OPERATION="Neki-iOS TestFlight 업로드" TARGET_APP=Neki-iOS DELIVERY_MODE=deploy RUN_DEVELOPMENT=false)
+review_deploy=("${production_deploy[@]}" PRODUCTION_DESTINATION=app_store_review)
+
+assert_result "processing success" "정상영업" "$green" "Apple 처리** · 성공" \
+  "$(render_notification "${production_deploy[@]}")"
+assert_result "processing unconfirmed" "처리 완료를 확인하지 못했습니다" "$yellow" "처리 미확인" \
+  "$(render_notification "${production_deploy[@]}" PRODUCTION_PROCESSING_RESULT=failure PRODUCTION_PROCESSING_STATE=unconfirmed)"
+assert_result "processing failed" "사랑해주셔서" "$red" "처리 실패" \
+  "$(render_notification "${production_deploy[@]}" PRODUCTION_PROCESSING_RESULT=failure PRODUCTION_PROCESSING_STATE=failed)"
+assert_result "review success" "정상영업" "$green" "심사 제출** · 성공" \
+  "$(render_notification "${review_deploy[@]}" PRODUCTION_REVIEW_RESULT=success)"
+assert_result "review failure" "심사 제출을 확인" "$yellow" "심사 제출** · 실패" \
+  "$(render_notification "${review_deploy[@]}" PRODUCTION_REVIEW_RESULT=failure)"
+assert_result "runner retrying" "배정받지 못했습니다" "$yellow" "Runner 미배정" \
+  "$(render_notification RUNNER_ISSUE=retrying PRODUCTION_DELIVERY_RESULT=cancelled)"
+assert_result "runner exhausted" "사랑해주셔서" "$red" "Runner 미배정" \
+  "$(render_notification RUNNER_ISSUE=exhausted PRODUCTION_DELIVERY_RESULT=cancelled)"
+assert_result "user cancellation" "사랑해주셔서" "$red" "취소" \
+  "$(render_notification PRODUCTION_DELIVERY_RESULT=cancelled)"
 
 echo "Discord notification layout: all scenarios passed"

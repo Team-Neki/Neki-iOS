@@ -48,10 +48,14 @@ on:
 
 permissions:
   contents: read
+  # 재실행 시 이전 시도의 업로드 여부를 조회합니다.
+  actions: read
 
 concurrency:
   group: ios-delivery
   cancel-in-progress: false
+  # 기본값은 대기 실행을 하나만 유지하므로, 자동 복구가 다른 대기 배포를 취소하지 않도록 순서대로 쌓습니다.
+  queue: max
 
 jobs:
   prepare:
@@ -94,13 +98,27 @@ jobs:
     timeout-minutes: 90
     environment: development
 
+    outputs:
+      build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
-      - name: Neki-dev 검증 및 배포
+      - name: 이전 시도의 업로드 확인
+        id: previous
+        if: needs.prepare.outputs.delivery_mode == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_STEP_NAME: Neki-dev App Store Connect 업로드
+          UPLOAD_RECORD_NAME: upload-record-development
+        run: scripts/ci/check_previous_upload.sh
+
+      - name: Neki-dev 검증 및 빌드
+        id: build
+        if: steps.previous.outputs.uploaded != 'true'
         uses: ./.github/actions/deliver-app
         with:
           deployment_target: development
@@ -117,6 +135,75 @@ jobs:
           asc_key_content: ${{ secrets.ASC_KEY_CONTENT }}
           match_password: ${{ secrets.MATCH_PASSWORD }}
 
+      # 이 단계의 이름과 결과로 재실행 시 중복 업로드를 판정하므로 UPLOAD_STEP_NAME과 일치해야 합니다.
+      - name: Neki-dev App Store Connect 업로드
+        id: upload
+        if: needs.prepare.outputs.delivery_mode == 'deploy' && steps.previous.outputs.uploaded != 'true'
+        env:
+          DEPLOYMENT_TARGET: development
+          IPA_PATH: ${{ steps.build.outputs.ipa_path }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: bundle exec fastlane ios upload_binary
+
+      - name: 업로드 기록 작성
+        if: steps.upload.outcome == 'success'
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+        run: printf '%s\n' "$BUILD_NUMBER" > "$RUNNER_TEMP/build_number"
+
+      # 기록 실패가 이미 완료된 업로드를 실패로 바꾸지 않도록 합니다.
+      - name: 업로드 기록 보존
+        if: steps.upload.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upload-record-development
+          path: ${{ runner.temp }}/build_number
+          if-no-files-found: error
+
+  development_processing:
+    name: Neki-dev 처리 완료 확인
+    needs:
+      - prepare
+      - development_delivery
+    if: needs.prepare.outputs.delivery_mode == 'deploy'
+    runs-on: ubuntu-latest
+    # 처리 확인은 60분에 스스로 종료하므로 결과를 남길 여유를 둡니다.
+    timeout-minutes: 80
+    environment: development
+    outputs:
+      processing_state: ${{ steps.confirm.outputs.processing_state }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Ruby and Install Gems
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
+        with:
+          ruby-version: '3.3.12'
+          bundler-cache: true
+
+      - name: Apple 빌드 처리 완료 확인
+        id: confirm
+        env:
+          DEPLOYMENT_TARGET: development
+          TARGET_APP: Neki-dev
+          MARKETING_VERSION: ${{ inputs.development_version }}
+          BUILD_NUMBER: ${{ needs.development_delivery.outputs.build_number }}
+          DISTRIBUTION_DESTINATION: ${{ needs.prepare.outputs.development_distribution_destination }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ACTION_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bundle exec fastlane ios confirm_processing
+
   production_delivery:
     name: Neki-iOS ${{ inputs.operation }}
     needs: prepare
@@ -125,13 +212,27 @@ jobs:
     timeout-minutes: 90
     environment: production
 
+    outputs:
+      build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
-      - name: Neki-iOS 검증 및 배포
+      - name: 이전 시도의 업로드 확인
+        id: previous
+        if: needs.prepare.outputs.delivery_mode == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_STEP_NAME: Neki-iOS App Store Connect 업로드
+          UPLOAD_RECORD_NAME: upload-record-production
+        run: scripts/ci/check_previous_upload.sh
+
+      - name: Neki-iOS 검증 및 빌드
+        id: build
+        if: steps.previous.outputs.uploaded != 'true'
         uses: ./.github/actions/deliver-app
         with:
           deployment_target: production
@@ -148,17 +249,120 @@ jobs:
           asc_key_content: ${{ secrets.ASC_KEY_CONTENT }}
           match_password: ${{ secrets.MATCH_PASSWORD }}
 
+      # 이 단계의 이름과 결과로 재실행 시 중복 업로드를 판정하므로 UPLOAD_STEP_NAME과 일치해야 합니다.
+      - name: Neki-iOS App Store Connect 업로드
+        id: upload
+        if: needs.prepare.outputs.delivery_mode == 'deploy' && steps.previous.outputs.uploaded != 'true'
+        env:
+          DEPLOYMENT_TARGET: production
+          IPA_PATH: ${{ steps.build.outputs.ipa_path }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: bundle exec fastlane ios upload_binary
+
+      - name: 업로드 기록 작성
+        if: steps.upload.outcome == 'success'
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+        run: printf '%s\n' "$BUILD_NUMBER" > "$RUNNER_TEMP/build_number"
+
+      # 기록 실패가 이미 완료된 업로드를 실패로 바꾸지 않도록 합니다.
+      - name: 업로드 기록 보존
+        if: steps.upload.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upload-record-production
+          path: ${{ runner.temp }}/build_number
+          if-no-files-found: error
+
+  production_processing:
+    name: Neki-iOS 처리 완료 확인
+    needs:
+      - prepare
+      - production_delivery
+    if: needs.prepare.outputs.delivery_mode == 'deploy'
+    runs-on: ubuntu-latest
+    # 처리 확인은 60분에 스스로 종료하므로 결과를 남길 여유를 둡니다.
+    timeout-minutes: 80
+    environment: production
+    outputs:
+      processing_state: ${{ steps.confirm.outputs.processing_state }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Ruby and Install Gems
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
+        with:
+          ruby-version: '3.3.12'
+          bundler-cache: true
+
+      - name: Apple 빌드 처리 완료 확인
+        id: confirm
+        env:
+          DEPLOYMENT_TARGET: production
+          TARGET_APP: Neki-iOS
+          MARKETING_VERSION: ${{ inputs.production_version }}
+          BUILD_NUMBER: ${{ needs.production_delivery.outputs.build_number }}
+          DISTRIBUTION_DESTINATION: ${{ needs.prepare.outputs.production_distribution_destination }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ACTION_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bundle exec fastlane ios confirm_processing
+
+  production_review:
+    name: Neki-iOS App Store 심사 제출
+    needs:
+      - prepare
+      - production_delivery
+      - production_processing
+    if: needs.prepare.outputs.production_distribution_destination == 'app_store_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Ruby and Install Gems
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
+        with:
+          ruby-version: '3.3.12'
+          bundler-cache: true
+
+      - name: App Store 심사 제출
+        env:
+          DEPLOYMENT_TARGET: production
+          MARKETING_VERSION: ${{ inputs.production_version }}
+          BUILD_NUMBER: ${{ needs.production_delivery.outputs.build_number }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: bundle exec fastlane ios submit_review
+
   development_version_policy:
     name: Neki-dev 서버 버전 정책
     needs:
       - prepare
-      - development_delivery
+      - development_processing
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.run_development == 'true' &&
       needs.prepare.outputs.run_version_policy == 'true' &&
-      (needs.prepare.outputs.run_delivery == 'false' || needs.development_delivery.result == 'success')
+      (needs.prepare.outputs.run_delivery == 'false' || needs.development_processing.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: development
@@ -180,13 +384,13 @@ jobs:
     name: Neki-iOS 서버 버전 정책
     needs:
       - prepare
-      - production_delivery
+      - production_processing
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.run_production == 'true' &&
       needs.prepare.outputs.run_version_policy == 'true' &&
-      (needs.prepare.outputs.run_delivery == 'false' || needs.production_delivery.result == 'success')
+      (needs.prepare.outputs.run_delivery == 'false' || needs.production_processing.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: production
@@ -210,17 +414,32 @@ jobs:
       - prepare
       - development_delivery
       - production_delivery
+      - development_processing
+      - production_processing
+      - production_review
       - development_version_policy
       - production_version_policy
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+
+      - name: Runner 미배정 여부 확인
+        id: runner
+        if: contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/report_runner_issue.sh
 
       - name: 단계별 결과 전송
         continue-on-error: true
@@ -239,6 +458,13 @@ jobs:
           PREPARE_RESULT: ${{ needs.prepare.result }}
           DEVELOPMENT_DELIVERY_RESULT: ${{ needs.development_delivery.result }}
           PRODUCTION_DELIVERY_RESULT: ${{ needs.production_delivery.result }}
+          DEVELOPMENT_PROCESSING_RESULT: ${{ needs.development_processing.result }}
+          DEVELOPMENT_PROCESSING_STATE: ${{ needs.development_processing.outputs.processing_state }}
+          PRODUCTION_PROCESSING_RESULT: ${{ needs.production_processing.result }}
+          PRODUCTION_PROCESSING_STATE: ${{ needs.production_processing.outputs.processing_state }}
+          PRODUCTION_DESTINATION: ${{ needs.prepare.outputs.production_distribution_destination }}
+          PRODUCTION_REVIEW_RESULT: ${{ needs.production_review.result }}
+          RUNNER_ISSUE: ${{ steps.runner.outputs.runner_issue }}
           DEVELOPMENT_POLICY_RESULT: ${{ needs.development_version_policy.result }}
           PRODUCTION_POLICY_RESULT: ${{ needs.production_version_policy.result }}
           # 재실행에서도 최초 actor가 아니라 이번 실행을 시작한 사용자를 표시합니다.

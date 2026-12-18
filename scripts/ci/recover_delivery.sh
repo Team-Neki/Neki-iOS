@@ -10,6 +10,20 @@ read -r -a retry_delays <<< "${RECOVERY_DELAYS_SECONDS:-600 1800 3600}"
 poll_seconds="${RECOVERY_POLL_SECONDS:-60}"
 run_path="repos/$GITHUB_REPOSITORY/actions/runs/$DELIVERY_RUN_ID"
 attempt="$DELIVERY_RUN_ATTEMPT"
+# Job 제한(355분)에 걸려 강제 종료되기 전에 다음 Job으로 넘길 여유를 둡니다.
+deadline_seconds="${RECOVERY_DEADLINE_SECONDS:-20400}"
+
+# 제한 시간에 가까워지면 현재 시도를 다음 Job에 넘기고 종료합니다.
+hand_over_at_deadline() {
+  if [ "$SECONDS" -lt "$deadline_seconds" ]; then return 0; fi
+  if [ "${RECOVERY_CAN_HAND_OVER:-false}" != "true" ]; then
+    echo "::error::자동 복구의 최대 감시 시간을 넘겼습니다. 실행 상태를 확인한 뒤 필요하면 실패한 Job을 직접 다시 실행해 주세요."
+    exit 1
+  fi
+  echo "handover_attempt=$attempt" >> "$GITHUB_OUTPUT"
+  echo "시도 ${attempt}의 감시를 다음 Job으로 넘깁니다."
+  exit 0
+}
 
 fetch_run_state() {
   github_get "$run_path" --jq '"\(.run_attempt) \(.status) \(.triggering_actor.login)"'
@@ -32,6 +46,7 @@ wait_before_rerun() {
   local remaining="$1"
   local step state
   while [ "$remaining" -gt 0 ]; do
+    hand_over_at_deadline
     step="$poll_seconds"
     if [ "$step" -lt 1 ] || [ "$step" -gt "$remaining" ]; then step="$remaining"; fi
     sleep "$step"
@@ -71,12 +86,19 @@ request_rerun() {
 wait_for_attempt() {
   local state
   while true; do
+    hand_over_at_deadline
     sleep "$poll_seconds"
     state="$(fetch_run_state)" || continue
     if [ "${state%% *}" -gt "$attempt" ]; then return 1; fi
     if is_waiting_state "$state"; then return 0; fi
   done
 }
+
+# 이어받은 시도는 아직 실행 중일 수 있으므로 끝날 때까지 먼저 기다립니다.
+if [ "${RECOVERY_RESUMED:-false}" = "true" ] && ! wait_for_attempt; then
+  echo "사용자가 시작한 재실행이 있어 자동 복구를 종료합니다."
+  exit 0
+fi
 
 while true; do
   # 앞선 복구 Job을 기다리는 동안 이미 다음 시도로 넘어갔을 수 있습니다.

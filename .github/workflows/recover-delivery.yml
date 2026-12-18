@@ -14,14 +14,44 @@ permissions:
   actions: write
   checks: read
 
+# 같은 배포는 한 실행만 관리해 재실행을 중복 요청하지 않습니다.
+concurrency:
+  group: recover-delivery-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 jobs:
   recover:
     name: Runner 미배정 복구
     if: github.event.workflow_run.conclusion != 'success'
-    # 같은 배포는 한 Job만 관리하고, 그 Job이 시간 초과 등으로 끝나면 대기하던 Job이 이어받습니다.
-    concurrency:
-      group: recover-delivery-${{ github.event.workflow_run.id }}
-      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      handover_attempt: ${{ steps.recover.outputs.handover_attempt }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: 미배정 Job 재실행
+        id: recover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_API_RETRY_SECONDS: 30
+          DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
+          DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DELIVERY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RECOVERY_CAN_HAND_OVER: true
+          DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: scripts/ci/recover_delivery.sh
+
+  # Job은 6시간을 넘길 수 없으므로 남은 감시를 이어받습니다.
+  # 자동 재실행의 완료 이벤트가 전달되지 않아도 동작하도록 같은 실행 안에서 인계합니다.
+  recover_continued:
+    name: Runner 미배정 복구 (이어서)
+    needs: recover
+    if: needs.recover.outputs.handover_attempt != ''
     runs-on: ubuntu-latest
     timeout-minutes: 355
 
@@ -37,6 +67,7 @@ jobs:
           GITHUB_API_RETRY_SECONDS: 30
           DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
           DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
-          DELIVERY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DELIVERY_RUN_ATTEMPT: ${{ needs.recover.outputs.handover_attempt }}
+          RECOVERY_RESUMED: true
           DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
         run: scripts/ci/recover_delivery.sh

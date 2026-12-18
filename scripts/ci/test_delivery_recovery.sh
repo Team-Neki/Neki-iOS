@@ -51,7 +51,13 @@ case "$path" in
     ;;
   */workflows/*) file="$FIXTURE/latest.json" ;;
   */actions/runs/*)
-    printf '{"run_attempt":%s,"status":"completed","triggering_actor":{"login":"%s"}}' "$(cat "$FIXTURE/current")" "$(cat "$FIXTURE/actor")" > "$FIXTURE/run.json"
+    # 이어받은 시도가 실행 중인 상황입니다. 남은 횟수만큼 실행 중으로 응답합니다.
+    status=completed
+    if [ -s "$FIXTURE/running_polls" ] && [ "$(cat "$FIXTURE/running_polls")" -gt 0 ]; then
+      status=in_progress
+      echo $(($(cat "$FIXTURE/running_polls") - 1)) > "$FIXTURE/running_polls"
+    fi
+    printf '{"run_attempt":%s,"status":"%s","triggering_actor":{"login":"%s"}}' "$(cat "$FIXTURE/current")" "$status" "$(cat "$FIXTURE/actor")" > "$FIXTURE/run.json"
     file="$FIXTURE/run.json"
     ;;
 esac
@@ -132,6 +138,20 @@ fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; jobs 3 "$passed"; echo 2 > 
 expect "hands over to the next recovery job" "$(DELIVERY_RUN_ATTEMPT=2 recover)" "3 "
 fixture; jobs 1 "$unassigned"; jobs 2 "$passed"
 expect "waits before requesting" "$(RECOVERY_DELAYS_SECONDS="1 1 1" recover)" "2 "
+fixture; jobs 1 "$unassigned"
+expect "hands over while waiting to request" "$(RECOVERY_DELAYS_SECONDS="60 60 60" RECOVERY_DEADLINE_SECONDS=0 RECOVERY_CAN_HAND_OVER=true recover)" ""
+expect "passes the current attempt" "$(cat "$GITHUB_OUTPUT")" "handover_attempt=1"
+fixture; jobs 1 "$unassigned"
+expect "hands over while watching a rerun" "$(RECOVERY_DEADLINE_SECONDS=0 RECOVERY_CAN_HAND_OVER=true recover)" "2 "
+expect "passes the rerun attempt" "$(cat "$GITHUB_OUTPUT")" "handover_attempt=2"
+fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; jobs 3 "$passed"; echo 2 > "$FIXTURE/current"; echo 3 > "$FIXTURE/running_polls"
+expect "resumes a running attempt" "$(DELIVERY_RUN_ATTEMPT=2 RECOVERY_RESUMED=true recover)" "3 "
+fixture; for n in 1 2 3 4; do jobs "$n" "$unassigned"; done; echo 3 > "$FIXTURE/current"
+expect "keeps the retry limit after handover" "$(DELIVERY_RUN_ATTEMPT=3 RECOVERY_RESUMED=true recover)" "4 "
+fixture; jobs 1 "$unassigned"; echo 2 > "$FIXTURE/current"
+expect "resumed job yields to a user rerun" "$(RECOVERY_RESUMED=true recover)" ""
+fixture; jobs 1 "$unassigned"
+expect "last job reports the deadline" "$(RECOVERY_RESUMED=true RECOVERY_DEADLINE_SECONDS=0 recover)" "exit=1"
 # 업로드 후 처리 확인 Job이 미배정된 경우도 같은 기준으로 복구합니다.
 processing_unassigned='{"id":7,"conclusion":"cancelled","labels":["ubuntu-latest"],"steps":[]}'
 skipped='{"id":6,"conclusion":"skipped","labels":["ubuntu-latest"],"steps":[]}'

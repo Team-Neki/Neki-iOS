@@ -92,8 +92,16 @@ end
 trigger = recovery.fetch(true).fetch("workflow_run")
 abort "recovery must watch the delivery workflow" unless trigger.fetch("workflows") == [deploy.fetch("name")]
 abort "recovery must not be started manually" if recovery.fetch(true).key?("workflow_dispatch")
-unless recovery.dig("jobs", "recover", "concurrency", "group").to_s.include?("workflow_run.id")
+unless recovery.dig("concurrency", "group").to_s.include?("workflow_run.id")
   abort "recovery must be exclusive per delivery run"
+end
+first, continued = recovery.fetch("jobs").values_at("recover", "recover_continued")
+first_env, continued_env = [first, continued].map { |job| job.fetch("steps").last.fetch("env") }
+unless first.dig("outputs", "handover_attempt") && first_env["RECOVERY_CAN_HAND_OVER"] &&
+       continued["needs"] == "recover" && continued["if"].include?("handover_attempt != ''") &&
+       continued_env["DELIVERY_RUN_ATTEMPT"].include?("needs.recover.outputs.handover_attempt") &&
+       continued_env["RECOVERY_RESUMED"] && !continued_env.key?("RECOVERY_CAN_HAND_OVER")
+  abort "recovery must hand over before the job limit"
 end
 abort "recovery must not receive secrets" if recovery.to_s.include?("secrets.")
 

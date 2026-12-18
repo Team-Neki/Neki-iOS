@@ -7,6 +7,14 @@ deploy = YAML.load_file(File.join(root, ".github/workflows/deploy.yml"))
 recovery = YAML.load_file(File.join(root, ".github/workflows/recover-delivery.yml"))
 jobs = deploy.fetch("jobs")
 
+# 조건에 이름이 있는지만 보지 않고, 취소되지 않은 실행에서 실제 결과를 계산합니다.
+def evaluate_condition(condition, values)
+  expression = condition.gsub("!cancelled()", "true").gsub(/needs(?:\.\w+)+/) { |name| values.fetch(name).inspect }
+  # 저장소의 워크플로에서 읽은 비교식만 계산합니다.
+  abort "unsupported condition: #{condition}" unless expression.match?(/\A(?:true|"\w*"|'\w*'|==|!=|&&|\|\||[()\s])+\z/)
+  eval(expression.gsub(/\s+/, " ")) # rubocop:disable Security/Eval
+end
+
 # 이름이 어긋나면 재실행에서 이전 업로드를 찾지 못해 중복 업로드가 발생합니다.
 %w[development production].each do |target|
   steps = jobs.fetch("#{target}_delivery").fetch("steps")
@@ -31,8 +39,21 @@ jobs = deploy.fetch("jobs")
   end
   # 업로드 Job을 건너뛴 재실행에서도 처리 확인이 실행되어야 합니다.
   condition = jobs.fetch("#{target}_processing").fetch("if")
-  unless condition.include?("!cancelled()") && condition.include?("#{target}_uploaded_build")
-    abort "#{target}: processing must run for a reused build"
+  [
+    ["direct upload", "success", "", true],
+    ["reused by prepare", "skipped", "2", true],
+    ["upload failure", "failure", "", false],
+    ["unassigned", "abandoned", "", false],
+    ["skipped without build", "skipped", "", false]
+  ].each do |scenario, result, uploaded_build, expected|
+    values = {
+      "needs.prepare.result" => "success",
+      "needs.prepare.outputs.delivery_mode" => "deploy",
+      "needs.prepare.outputs.run_#{target}" => "true",
+      "needs.prepare.outputs.#{target}_uploaded_build" => uploaded_build,
+      "needs.#{target}_delivery.result" => result
+    }
+    abort "#{target}: unexpected processing condition for #{scenario}" unless evaluate_condition(condition, values) == expected
   end
 
   policy_needs = jobs.fetch("#{target}_version_policy").fetch("needs")
@@ -71,6 +92,9 @@ end
 trigger = recovery.fetch(true).fetch("workflow_run")
 abort "recovery must watch the delivery workflow" unless trigger.fetch("workflows") == [deploy.fetch("name")]
 abort "recovery must not be started manually" if recovery.fetch(true).key?("workflow_dispatch")
+unless recovery.dig("jobs", "recover", "concurrency", "group").to_s.include?("workflow_run.id")
+  abort "recovery must be exclusive per delivery run"
+end
 abort "recovery must not receive secrets" if recovery.to_s.include?("secrets.")
 
 puts "Delivery workflow contract: passed"

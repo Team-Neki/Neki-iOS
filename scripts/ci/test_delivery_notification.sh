@@ -182,6 +182,10 @@ assert_result "policy unassigned" "버전 정책 반영을 확인" "$yellow" "�
   "$(render_notification DELIVERY_MODE=deploy RUN_PRODUCTION=false RUN_VERSION_POLICY=true RUNNER_ISSUE= DEVELOPMENT_POLICY_RESULT=abandoned)"
 assert_result "reused build" "정상영업" "$green" "앱 업로드** · 기존 빌드 사용" \
   "$(render_notification "${production_deploy[@]}" PRODUCTION_DELIVERY_RESULT=skipped PRODUCTION_UPLOADED_BUILD=2)"
+assert_result "reused build found by the macOS job" "정상영업" "$green" "앱 업로드** · 기존 빌드 사용" \
+  "$(render_notification "${production_deploy[@]}" PRODUCTION_DELIVERY_RESULT=success PRODUCTION_UPLOADED_BUILD=2)"
+assert_result "failed job with a known build" "사랑해주셔서" "$red" "앱 업로드** · 실패" \
+  "$(render_notification "${production_deploy[@]}" PRODUCTION_DELIVERY_RESULT=failure PRODUCTION_UPLOADED_BUILD=2)"
 assert_result "reused build unconfirmed" "처리 완료를 확인하지 못했습니다" "$yellow" "기존 빌드 사용" \
   "$(render_notification "${production_deploy[@]}" PRODUCTION_DELIVERY_RESULT=skipped PRODUCTION_UPLOADED_BUILD=2 PRODUCTION_PROCESSING_RESULT=failure)"
 assert_result "delivery skipped without build" "사랑해주셔서" "$red" "앱 업로드** · 미실행" \

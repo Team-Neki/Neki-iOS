@@ -70,11 +70,11 @@ evaluate_delivery_result() {
 }
 
 # GitHub는 미배정 Job을 문서에 없는 abandoned로 전달하므로 사용자의 취소와 구분해 표시합니다.
-# 이전 시도의 빌드를 사용한 앱은 업로드 Job이 skipped이므로 미실행과 구분합니다.
+# 이전 시도의 빌드를 사용하면 업로드 Job은 skipped 또는 success이므로 미실행이나 새 업로드와 구분합니다.
 normalize_result() {
   local result="$1"
   local uploaded_build="${2:-}"
-  if [ "$result" = "skipped" ] && [ -n "$uploaded_build" ]; then
+  if [ -n "$uploaded_build" ] && { [ "$result" = "skipped" ] || [ "$result" = "success" ]; }; then
     echo "reused"
   elif [ "$result" = "abandoned" ]; then
     echo "unassigned"

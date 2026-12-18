@@ -135,6 +135,7 @@ jobs:
 
     outputs:
       build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
+      reused_build: ${{ steps.previous.outputs.build_number }}
 
     steps:
       - name: Checkout repository
@@ -254,6 +255,7 @@ jobs:
 
     outputs:
       build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
+      reused_build: ${{ steps.previous.outputs.build_number }}
 
     steps:
       - name: Checkout repository
@@ -496,8 +498,8 @@ jobs:
           RUN_PRODUCTION: ${{ needs.prepare.outputs.run_production }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
           DEVELOPMENT_DELIVERY_RESULT: ${{ needs.development_delivery.result }}
-          DEVELOPMENT_UPLOADED_BUILD: ${{ needs.prepare.outputs.development_uploaded_build }}
-          PRODUCTION_UPLOADED_BUILD: ${{ needs.prepare.outputs.production_uploaded_build }}
+          DEVELOPMENT_UPLOADED_BUILD: ${{ needs.prepare.outputs.development_uploaded_build || needs.development_delivery.outputs.reused_build }}
+          PRODUCTION_UPLOADED_BUILD: ${{ needs.prepare.outputs.production_uploaded_build || needs.production_delivery.outputs.reused_build }}
           PRODUCTION_DELIVERY_RESULT: ${{ needs.production_delivery.result }}
           DEVELOPMENT_PROCESSING_RESULT: ${{ needs.development_processing.result }}
           DEVELOPMENT_PROCESSING_STATE: ${{ needs.development_processing.outputs.processing_state }}

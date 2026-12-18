@@ -11,12 +11,6 @@ mkdir "$WORK/bin"
 cat > "$WORK/bin/gh" <<'GH'
 #!/bin/bash
 set -euo pipefail
-if [ "$1" = "run" ]; then
-  while [ "$#" -gt 0 ]; do if [ "$1" = "--dir" ]; then dir="$2"; fi; shift; done
-  [ -f "$FIXTURE/record" ] || exit 1
-  cp "$FIXTURE/record" "$dir/build_number"
-  exit 0
-fi
 filter=""
 path=""
 while [ "$#" -gt 0 ]; do
@@ -45,7 +39,7 @@ jq -r "$filter" "$file"
 GH
 chmod +x "$WORK/bin/gh"
 export PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1
-export UPLOAD_STEP_NAME="Neki-iOS App Store Connect 업로드" UPLOAD_RECORD_NAME=upload-record-production
+export UPLOAD_STEP_NAME="Neki-iOS App Store Connect 업로드" BUILD_NUMBER_TITLE="Neki-iOS 업로드 빌드 번호"
 export DELIVERY_RUN_ID=1 DELIVERY_RUN_NUMBER=10 DELIVERY_RUN_ATTEMPT=1 DELIVERY_WORKFLOW_ID=5
 export RECOVERY_DELAYS_SECONDS="0 0 0" RECOVERY_POLL_SECONDS=0
 
@@ -63,7 +57,7 @@ unassigned='{"id":7,"conclusion":"cancelled","labels":["macos-latest"],"steps":[
 user_cancelled='{"id":8,"conclusion":"cancelled","labels":["macos-latest"],"steps":[]}'
 build_failure='{"id":9,"conclusion":"failure","labels":["macos-latest"],"steps":[{"name":"build","conclusion":"failure"}]}'
 passed='{"id":3,"conclusion":"success","labels":["macos-latest"],"steps":[{"name":"build","conclusion":"success"}]}'
-upload() { echo "{\"id\":4,\"conclusion\":\"failure\",\"labels\":[\"macos-latest\"],\"steps\":[{\"name\":\"$UPLOAD_STEP_NAME\",\"conclusion\":$1}]}"; }
+upload() { echo "{\"id\":${2:-4},\"conclusion\":\"failure\",\"labels\":[\"macos-latest\"],\"steps\":[{\"name\":\"$UPLOAD_STEP_NAME\",\"conclusion\":$1}]}"; }
 
 expect() {
   if [ "$2" != "$3" ]; then
@@ -109,10 +103,20 @@ fixture; jobs 1 "$unassigned"
 expect "never started" "$(check_upload 2)" "uploaded=false "
 fixture; jobs 1 "$(upload '"skipped"')"
 expect "upload skipped" "$(check_upload 2)" "uploaded=false "
-fixture; jobs 1 "$(upload '"success"')"; jobs 2 "$(upload '"skipped"')"; echo 4 > "$FIXTURE/record"
-expect "reuses own upload" "$(check_upload 3)" "uploaded=true build_number=4 "
-fixture; jobs 1 "$(upload '"success"')"
+capacity_notice='{"title":"","message":"macOS runners may experience longer queue times."}'
+record() { echo "[$capacity_notice,{\"title\":\"$BUILD_NUMBER_TITLE\",\"message\":\"$2\"}]" > "$FIXTURE/annotations_$1.json"; }
+fixture; jobs 1 "$(upload '"success"')"; record 4 12
+expect "reuses own upload" "$(check_upload 2)" "uploaded=true build_number=12 "
+fixture; jobs 1 "$(upload '"success"')"; jobs 2 "$(upload '"skipped"' 5)"; record 4 12
+expect "reuses upload after repeated full reruns" "$(check_upload 3)" "uploaded=true build_number=12 "
+fixture; jobs 1 "$(upload '"success"')"; jobs 2 "$(upload '"success"' 5)"; record 4 12; echo '[]' > "$FIXTURE/annotations_5.json"
+expect "uses the job that uploaded" "$(check_upload 3)" "uploaded=true build_number=12 "
+fixture; jobs 1 "$unassigned"; jobs 2 "$(upload '"success"')"; record 4 12
+expect "reuses upload of a later attempt" "$(check_upload 3)" "uploaded=true build_number=12 "
+fixture; jobs 1 "$(upload '"success"')"; echo "[$capacity_notice]" > "$FIXTURE/annotations_4.json"
 expect "missing record" "$(check_upload 2)" "blocked"
+fixture; jobs 1 "$(upload '"success"')"; record 4 ""
+expect "invalid record" "$(check_upload 2)" "blocked"
 fixture; jobs 1 "$(upload '"cancelled"')"
 expect "interrupted upload" "$(check_upload 2)" "blocked"
 fixture; jobs 1 "$(upload null)"

@@ -48,8 +48,6 @@ on:
 
 permissions:
   contents: read
-  # 재실행 시 이전 시도의 업로드 여부를 조회합니다.
-  actions: read
 
 concurrency:
   group: ios-delivery
@@ -97,6 +95,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     environment: development
+    # 재실행 시 이전 시도의 업로드 결과와 빌드 번호를 조회합니다.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
 
     outputs:
       build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
@@ -113,7 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPLOAD_STEP_NAME: Neki-dev App Store Connect 업로드
-          UPLOAD_RECORD_NAME: upload-record-development
+          BUILD_NUMBER_TITLE: Neki-dev 업로드 빌드 번호
         run: scripts/ci/check_previous_upload.sh
 
       - name: Neki-dev 검증 및 빌드
@@ -135,6 +138,14 @@ jobs:
           asc_key_content: ${{ secrets.ASC_KEY_CONTENT }}
           match_password: ${{ secrets.MATCH_PASSWORD }}
 
+      # artifact는 전체 재실행 시 삭제되므로 이전 시도에 남는 주석으로 기록합니다.
+      # 업로드에 성공했는데 기록이 없는 상태를 피하도록 업로드 전에 남깁니다.
+      - name: 업로드 빌드 번호 기록
+        if: needs.prepare.outputs.delivery_mode == 'deploy' && steps.previous.outputs.uploaded != 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+        run: echo "::notice title=Neki-dev 업로드 빌드 번호::$BUILD_NUMBER"
+
       # 이 단계의 이름과 결과로 재실행 시 중복 업로드를 판정하므로 UPLOAD_STEP_NAME과 일치해야 합니다.
       - name: Neki-dev App Store Connect 업로드
         id: upload
@@ -146,22 +157,6 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
         run: bundle exec fastlane ios upload_binary
-
-      - name: 업로드 기록 작성
-        if: steps.upload.outcome == 'success'
-        env:
-          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
-        run: printf '%s\n' "$BUILD_NUMBER" > "$RUNNER_TEMP/build_number"
-
-      # 기록 실패가 이미 완료된 업로드를 실패로 바꾸지 않도록 합니다.
-      - name: 업로드 기록 보존
-        if: steps.upload.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: upload-record-development
-          path: ${{ runner.temp }}/build_number
-          if-no-files-found: error
 
   development_processing:
     name: Neki-dev 처리 완료 확인
@@ -211,6 +206,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     environment: production
+    # 재실행 시 이전 시도의 업로드 결과와 빌드 번호를 조회합니다.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
 
     outputs:
       build_number: ${{ steps.previous.outputs.build_number || steps.build.outputs.build_number }}
@@ -227,7 +227,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPLOAD_STEP_NAME: Neki-iOS App Store Connect 업로드
-          UPLOAD_RECORD_NAME: upload-record-production
+          BUILD_NUMBER_TITLE: Neki-iOS 업로드 빌드 번호
         run: scripts/ci/check_previous_upload.sh
 
       - name: Neki-iOS 검증 및 빌드
@@ -249,6 +249,14 @@ jobs:
           asc_key_content: ${{ secrets.ASC_KEY_CONTENT }}
           match_password: ${{ secrets.MATCH_PASSWORD }}
 
+      # artifact는 전체 재실행 시 삭제되므로 이전 시도에 남는 주석으로 기록합니다.
+      # 업로드에 성공했는데 기록이 없는 상태를 피하도록 업로드 전에 남깁니다.
+      - name: 업로드 빌드 번호 기록
+        if: needs.prepare.outputs.delivery_mode == 'deploy' && steps.previous.outputs.uploaded != 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+        run: echo "::notice title=Neki-iOS 업로드 빌드 번호::$BUILD_NUMBER"
+
       # 이 단계의 이름과 결과로 재실행 시 중복 업로드를 판정하므로 UPLOAD_STEP_NAME과 일치해야 합니다.
       - name: Neki-iOS App Store Connect 업로드
         id: upload
@@ -260,22 +268,6 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
         run: bundle exec fastlane ios upload_binary
-
-      - name: 업로드 기록 작성
-        if: steps.upload.outcome == 'success'
-        env:
-          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
-        run: printf '%s\n' "$BUILD_NUMBER" > "$RUNNER_TEMP/build_number"
-
-      # 기록 실패가 이미 완료된 업로드를 실패로 바꾸지 않도록 합니다.
-      - name: 업로드 기록 보존
-        if: steps.upload.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: upload-record-production
-          path: ${{ runner.temp }}/build_number
-          if-no-files-found: error
 
   production_processing:
     name: Neki-iOS 처리 완료 확인

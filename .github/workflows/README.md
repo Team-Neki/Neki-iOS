@@ -67,7 +67,7 @@ GitHub App은 `Team-Neki/Neki-fastlane-match-repo`에만 설치하고 Repository
 
 ## 배포 및 버전 관리 Workflow
 
-Actions에는 사용자가 직접 실행하는 `Neki-iOS 배포 및 버전 관리` 워크플로만 표시됩니다. 앱별 공통 배포 절차는 Composite Action으로, 서버 버전 정책 처리는 스크립트로 관리하므로 내부 구현이 별도 실행 항목으로 노출되지 않습니다.
+사용자가 직접 실행하는 워크플로는 `Neki-iOS 배포 및 버전 관리` 하나입니다. `배포 자동 복구 (직접 실행하지 않음)`은 Runner를 배정받지 못한 배포를 다시 요청하는 용도로만 표시되며 수동으로 실행할 수 없습니다. 앱별 공통 배포 절차는 Composite Action으로, 서버 버전 정책 처리는 스크립트로 관리하므로 내부 구현이 별도 실행 항목으로 노출되지 않습니다.
 
 개발기와 상용기 Job은 각각 `development`, `production` Environment를 직접 선택합니다. 따라서 환경별 Secret은 다른 워크플로로 전달하거나 상속하지 않고 해당 Job에서만 읽습니다.
 
@@ -106,25 +106,43 @@ release_notes는 선택 사항입니다. 비워두면 TestFlight 또는 App Stor
 | 권장 업데이트 | 기존 minVersion을 유지하고 currentVersion만 입력 버전으로 변경 |
 | 강제 업데이트 | minVersion과 currentVersion을 모두 입력 버전으로 변경 |
 
-Neki-dev TestFlight 업로드 작업만 개발 서버 정책을 연속해서 적용할 수 있습니다. Neki-iOS는 TestFlight 업로드 직후 아직 App Store에 공개되지 않은 버전을 서버에 활성화하면 안 되므로, 상용기 배포와 서버 정책 적용을 분리합니다. 상용기가 포함된 TestFlight 또는 App Store 심사 제출 작업에서 업데이트 정책을 함께 선택하면 입력 검증에서 종료됩니다.
+Neki-dev TestFlight 업로드 작업만 개발 서버 정책을 연속해서 적용할 수 있으며, Apple의 빌드 처리 완료를 확인한 뒤에만 적용합니다. Neki-iOS는 TestFlight 업로드 직후 아직 App Store에 공개되지 않은 버전을 서버에 활성화하면 안 되므로, 상용기 배포와 서버 정책 적용을 분리합니다. 상용기가 포함된 TestFlight 또는 App Store 심사 제출 작업에서 업데이트 정책을 함께 선택하면 입력 검증에서 종료됩니다.
 
 Neki-iOS 서버 정책을 적용할 때는 대상 버전이 App Store에 실제 공개되었는지 확인한 뒤 "Neki-iOS 정책 적용 시, 해당 버전이 App Store에 공개됨을 확인" 항목을 활성화합니다. 연결 검증에는 업데이트 정책을 지정할 수 없고, App Store 심사 제출과 서버 정책 활성화도 한 번에 실행할 수 없습니다. 잘못된 조합은 앱 빌드 전에 입력 검증 단계에서 종료됩니다.
 
 ### 결과 판정
 
-앱 처리와 서버 버전 정책은 별도 Job으로 실행되며 워크플로와 Discord에서 단계별 결과를 확인할 수 있습니다.
+업로드, Apple 처리 완료 확인, App Store 심사 제출, 서버 버전 정책은 별도 Job으로 실행되며 워크플로와 Discord에서 단계별 결과를 확인할 수 있습니다. 배포 작업의 성공은 업로드 완료가 아니라 **Apple의 빌드 처리까지 정상 완료**되었음을 의미합니다.
 
 | Discord 표시 | 의미 |
 | --- | --- |
-| 초록색 성공 | 요청한 앱 처리와 버전 정책이 모두 성공 |
-| 노란색 부분 성공 | 앱 업로드는 성공했지만 후속 버전 정책 반영 실패 |
-| 빨간색 실패 | 입력 검증, 앱 검증·업로드 또는 정책만 적용하는 작업 실패 |
+| 초록색 성공 | 요청한 업로드, Apple 처리, 심사 제출, 버전 정책이 모두 성공 |
+| 노란색 부분 성공 | 업로드는 성공했지만 Apple 처리 미확인, 심사 제출 실패 또는 버전 정책 반영 실패 |
+| 노란색 자동 재시도 | Runner를 배정받지 못해 자동으로 다시 요청할 예정 |
+| 빨간색 실패 | 입력 검증, 앱 검증·업로드, Apple 처리 또는 정책만 적용하는 작업 실패 |
+
+처리 확인은 빌드가 `VALID`이고, TestFlight에서는 내부 테스트까지 가능한 상태일 때만 성공합니다. 정상 처리는 5분 안에 끝나므로 15분을 넘으면 Discord로 지연을 알리고 60분에 "처리 미확인"으로 종료합니다. 업로드·빌드·내부 테스트·외부 테스트 상태는 각각 로그에 남기며, 외부 테스트 상태는 완료 조건에 포함하지 않습니다.
+
+### 재실행
+
+| 상황 | 조치 |
+| --- | --- |
+| Runner 미배정 | 10분, 30분, 60분 간격으로 최대 3회 자동 재실행. 더 최신 배포나 수동 재실행이 있으면 중단 |
+| Apple 처리 미확인 | App Store Connect에서 상태 확인 후 **Re-run failed jobs**로 확인만 다시 실행 |
+| Apple 처리 실패 또는 계속 처리 중 | 원인 확인 후 새 실행으로 다음 빌드 번호를 업로드 |
+| 업로드 단계가 실패·중단 | App Store Connect에서 빌드 존재 여부를 확인한 뒤 새 실행으로 배포 |
+| 심사 제출 실패 | 원인 해결 후 **Re-run failed jobs**로 제출만 다시 실행 |
+| Apple 계약 미동의·만료 | 계정 소유자가 App Store Connect에서 동의한 뒤 다시 실행 |
+
+같은 실행을 다시 시도하면 이전 시도가 직접 업로드한 빌드를 재사용하고 빌드와 업로드를 생략합니다. 업로드 여부가 불확실하거나 빌드 번호 기록이 없으면 중복 업로드를 막기 위해 중단합니다. 원격의 빌드 번호만으로 판단하지 않는 이유는 재시도 사이에 다른 배포가 같은 번호를 사용할 수 있기 때문입니다.
+
+자동 복구를 중단하려면 `배포 자동 복구` 실행을 취소합니다. 재실행은 원래 실행이 끝난 뒤에만 가능하므로 별도 워크플로로 두며, 배포용 Secret은 전달하지 않습니다. 이 워크플로는 기본 브랜치에 병합된 버전만 동작합니다.
 
 부분 성공도 요청한 전체 작업이 완료된 것은 아니므로 GitHub Actions 워크플로는 실패 상태를 유지합니다. 다만 Discord에는 앱 업로드 성공과 버전 정책 실패가 분리되어 표시되므로 이미 업로드된 빌드를 중복 배포하지 않고 실패한 정책 작업만 다시 실행할 수 있습니다.
 
 Discord 알림은 실행자와 Actions 실행 링크를 먼저 보여주고, 작업 대상·입력 검증·Neki-dev·Neki-iOS·실행 설정을 세로 섹션으로 묶어 표시합니다. 앱별 섹션에는 실제 수행한 연결 검증·앱 배포·버전 정책만 표시하여 성공·부분 성공·실패 원인을 위에서 아래로 읽을 수 있도록 합니다.
 
-연결 검증은 xcconfig 필수 설정과 Firebase plist의 대상 Bundle ID 확인, SPM 의존성 해석, Scheme·Configuration별 빌드 설정과 Bundle ID·개발 Team·수동 서명 설정 확인, Xcode 프로젝트의 프로파일 지정값과 Match가 설치한 프로파일 이름 비교, GitHub App 토큰 발급, Ruby·Bundler 구성, App Store Connect 조회와 Match readonly 동기화를 수행합니다. 선행 단계에서 해석한 SPM 의존성은 Fastlane이 다시 해석하지 않습니다. Archive, IPA 생성, 업로드와 버전 API PATCH는 실행하지 않습니다.
+연결 검증은 xcconfig 필수 설정과 Firebase plist의 대상 Bundle ID 확인, SPM 의존성 해석, Scheme·Configuration별 빌드 설정과 Bundle ID·개발 Team·수동 서명 설정 확인, Xcode 프로젝트의 프로파일 지정값과 Match가 설치한 프로파일 이름 비교, GitHub App 토큰 발급, Ruby·Bundler 구성, App Store Connect 조회와 Match readonly 동기화를 수행합니다. 선행 단계에서 해석한 SPM 의존성은 Fastlane이 다시 해석하지 않습니다. 외부 연결의 일시 오류를 흡수하기 위해 SPM 해석은 최대 2회, GitHub App 토큰 발급은 1회 다시 시도합니다. Archive, IPA 생성, 업로드와 버전 API PATCH는 실행하지 않습니다.
 
 빌드 설정 조회는 앱 Scheme과 Share Extension 타깃을 각각 확인합니다. 앱 Scheme 조회와 `build_app`에는 같은 iOS destination을 명시하여 실제 배포의 사전 조회 경로를 재현하고, Extension 타깃 조회는 별도 서명 설정 누락을 Archive 전에 찾기 위해 분리합니다. Firebase Bundle ID는 `deployment_configuration.rb`의 앱 식별자를 기준으로 비교하여 Shell과 Fastlane에 같은 값을 중복 선언하지 않습니다.
 

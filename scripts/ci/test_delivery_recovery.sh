@@ -16,6 +16,8 @@ if [ -s "$FIXTURE/get_failures" ] && [[ " $* " != *" POST "* ]]; then
   left="$(cat "$FIXTURE/get_failures")"
   if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$FIXTURE/get_failures"; exit 1; fi
 fi
+# 응답 없이 멈춘 조회입니다.
+if [ -f "$FIXTURE/get_hangs" ] && [[ " $* " != *" POST "* ]]; then rm "$FIXTURE/get_hangs"; exec sleep 20; fi
 filter=""
 path=""
 while [ "$#" -gt 0 ]; do
@@ -38,7 +40,10 @@ case "$path" in
     echo 'github-actions[bot]' > "$FIXTURE/actor"
     echo "$next" >> "$FIXTURE/reruns"
     # 재실행 직후 사용자가 더 새로운 시도를 시작한 상황입니다.
-    if [ -f "$FIXTURE/takeover" ]; then echo $((next + 1)) > "$FIXTURE/current"; fi
+    if [ -f "$FIXTURE/takeover" ]; then echo $((next + 1)) > "$FIXTURE/current"; echo user > "$FIXTURE/actor"; fi
+    if [ -f "$FIXTURE/running_after_post" ]; then echo 999 > "$FIXTURE/running_polls"; fi
+    # 요청은 접수되었지만 응답 없이 멈춘 상황입니다.
+    if [ -f "$FIXTURE/post_hangs" ]; then rm "$FIXTURE/post_hangs"; exec sleep 20; fi
     if [ -f "$FIXTURE/post_response_lost" ]; then exit 1; fi
     exit 0
     ;;
@@ -48,6 +53,12 @@ case "$path" in
     file="$FIXTURE/annotations_${id%%/*}.json"
     # 주석이 늦게 조회되는 상황입니다.
     if [ -f "$FIXTURE/annotation_lag" ]; then rm "$FIXTURE/annotation_lag"; echo '[]' > "$FIXTURE/empty.json"; file="$FIXTURE/empty.json"; fi
+    # 다른 실패 주석이 먼저, 미배정 주석이 나중에 조회되는 상황입니다.
+    if [ -f "$FIXTURE/annotation_split" ]; then
+      rm "$FIXTURE/annotation_split"
+      echo '[{"annotation_level":"failure","message":"The operation was canceled."}]' > "$FIXTURE/partial.json"
+      file="$FIXTURE/partial.json"
+    fi
     ;;
   */workflows/*) file="$FIXTURE/latest.json" ;;
   */actions/runs/*)
@@ -117,6 +128,8 @@ fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; echo 2 > "$FIXTURE/get_failures
 expect "survives transient API errors" "$(recover)" "2 "
 fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; touch "$FIXTURE/annotation_lag"
 expect "waits for late annotations" "$(recover)" "2 "
+fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; touch "$FIXTURE/annotation_split"
+expect "waits for an unassigned annotation after another failure" "$(recover)" "2 "
 fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; touch "$FIXTURE/post_response_lost"
 expect "does not repeat an accepted rerun" "$(recover)" "2 "
 fixture; jobs 1 "$unassigned"; touch "$FIXTURE/takeover"
@@ -139,11 +152,30 @@ expect "hands over to the next recovery job" "$(DELIVERY_RUN_ATTEMPT=2 recover)"
 fixture; jobs 1 "$unassigned"; jobs 2 "$passed"
 expect "waits before requesting" "$(RECOVERY_DELAYS_SECONDS="1 1 1" recover)" "2 "
 fixture; jobs 1 "$unassigned"
-expect "hands over while waiting to request" "$(RECOVERY_DELAYS_SECONDS="60 60 60" RECOVERY_DEADLINE_SECONDS=0 RECOVERY_CAN_HAND_OVER=true recover)" ""
-expect "passes the current attempt" "$(cat "$GITHUB_OUTPUT")" "handover_attempt=1"
-fixture; jobs 1 "$unassigned"
-expect "hands over while watching a rerun" "$(RECOVERY_DEADLINE_SECONDS=0 RECOVERY_CAN_HAND_OVER=true recover)" "2 "
-expect "passes the rerun attempt" "$(cat "$GITHUB_OUTPUT")" "handover_attempt=2"
+output() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
+before="$(date +%s)"
+expect "hands over while waiting to request" "$(RECOVERY_DELAYS_SECONDS="60 60 60" RECOVERY_POLL_SECONDS=1 RECOVERY_DEADLINE_SECONDS=3 RECOVERY_CAN_HAND_OVER=true recover)" ""
+expect "passes the current attempt" "$(output handover_attempt)" "1"
+rerun_at="$(output rerun_at)"
+if [ "$rerun_at" -lt $((before + 60)) ] || [ "$rerun_at" -gt $(($(date +%s) + 60)) ]; then echo "unexpected rerun time: $rerun_at" >&2; exit 1; fi
+fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; started="$SECONDS"
+expect "resumes the remaining wait" "$(RECOVERY_DELAYS_SECONDS="60 60 60" RECOVERY_RERUN_AT=$(($(date +%s) + 2)) RECOVERY_RESUMED=true recover)" "2 "
+if [ $((SECONDS - started)) -ge 30 ]; then echo "the full delay was applied again" >&2; exit 1; fi
+fixture; jobs 1 "$unassigned"; touch "$FIXTURE/running_after_post"
+expect "hands over while watching a rerun" "$(RECOVERY_POLL_SECONDS=1 RECOVERY_DEADLINE_SECONDS=3 RECOVERY_CAN_HAND_OVER=true recover)" "2 "
+expect "passes the rerun attempt" "$(output handover_attempt)" "2"
+expect "does not pass a used rerun time" "$(output rerun_at)" ""
+fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; touch "$FIXTURE/get_hangs"
+expect "retries a hanging query" "$(GITHUB_API_TIMEOUT_SECONDS=2 recover)" "2 "
+fixture; jobs 1 "$unassigned"; jobs 2 "$passed"; touch "$FIXTURE/post_hangs"
+expect "confirms a hanging request before retrying" "$(GITHUB_API_TIMEOUT_SECONDS=2 recover)" "2 "
+expect "does not repeat a hanging request" "$(posts)" "1"
+# 응답이 멈춘 채 기한을 넘겨도 인계하고, 다음 Job은 접수된 재실행을 사용자의 개입으로 오인하지 않아야 합니다.
+fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; jobs 3 "$passed"; touch "$FIXTURE/post_hangs"
+expect "hands over after a hanging request" "$(GITHUB_API_TIMEOUT_SECONDS=4 RECOVERY_DEADLINE_SECONDS=4 RECOVERY_CAN_HAND_OVER=true recover)" "2 "
+expect "passes the unconfirmed attempt" "$(output handover_attempt)" "1"
+expect "continues the accepted rerun" "$(RECOVERY_RERUN_AT="$(output rerun_at)" RECOVERY_RESUMED=true recover)" "2 3 "
+expect "requests once per attempt" "$(posts)" "2"
 fixture; jobs 1 "$unassigned"; jobs 2 "$unassigned"; jobs 3 "$passed"; echo 2 > "$FIXTURE/current"; echo 3 > "$FIXTURE/running_polls"
 expect "resumes a running attempt" "$(DELIVERY_RUN_ATTEMPT=2 RECOVERY_RESUMED=true recover)" "3 "
 fixture; for n in 1 2 3 4; do jobs "$n" "$unassigned"; done; echo 3 > "$FIXTURE/current"

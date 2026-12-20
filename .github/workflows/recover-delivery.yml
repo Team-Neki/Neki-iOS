@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 355
     outputs:
       handover_attempt: ${{ steps.recover.outputs.handover_attempt }}
+      rerun_at: ${{ steps.recover.outputs.rerun_at }}
 
     steps:
       - name: Checkout repository
@@ -68,6 +69,7 @@ jobs:
           DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
           DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
           DELIVERY_RUN_ATTEMPT: ${{ needs.recover.outputs.handover_attempt }}
+          RECOVERY_RERUN_AT: ${{ needs.recover.outputs.rerun_at }}
           RECOVERY_RESUMED: true
           DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
         run: scripts/ci/recover_delivery.sh

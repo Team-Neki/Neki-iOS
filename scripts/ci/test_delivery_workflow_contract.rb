@@ -100,6 +100,7 @@ first_env, continued_env = [first, continued].map { |job| job.fetch("steps").las
 unless first.dig("outputs", "handover_attempt") && first_env["RECOVERY_CAN_HAND_OVER"] &&
        continued["needs"] == "recover" && continued["if"].include?("handover_attempt != ''") &&
        continued_env["DELIVERY_RUN_ATTEMPT"].include?("needs.recover.outputs.handover_attempt") &&
+       first.dig("outputs", "rerun_at") && continued_env["RECOVERY_RERUN_AT"].to_s.include?("needs.recover.outputs.rerun_at") &&
        continued_env["RECOVERY_RESUMED"] && !continued_env.key?("RECOVERY_CAN_HAND_OVER")
   abort "recovery must hand over before the job limit"
 end

@@ -1,0 +1,75 @@
+name: 배포 자동 복구 (직접 실행하지 않음)
+
+# Runner를 배정받지 못해 시작하지 못한 배포만 다시 요청합니다.
+# 재실행은 실행이 끝난 뒤에만 가능하므로 배포 워크플로 안에 둘 수 없습니다.
+on:
+  workflow_run:
+    workflows:
+      - Neki-iOS 배포 및 버전 관리
+    types:
+      - completed
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+# 같은 배포는 한 실행만 관리해 재실행을 중복 요청하지 않습니다.
+concurrency:
+  group: recover-delivery-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    name: Runner 미배정 복구
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      handover_attempt: ${{ steps.recover.outputs.handover_attempt }}
+      rerun_at: ${{ steps.recover.outputs.rerun_at }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: 미배정 Job 재실행
+        id: recover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_API_RETRY_SECONDS: 30
+          DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
+          DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DELIVERY_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RECOVERY_CAN_HAND_OVER: true
+          DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: scripts/ci/recover_delivery.sh
+
+  # Job은 6시간을 넘길 수 없으므로 남은 감시를 이어받습니다.
+  # 자동 재실행의 완료 이벤트가 전달되지 않아도 동작하도록 같은 실행 안에서 인계합니다.
+  recover_continued:
+    name: Runner 미배정 복구 (이어서)
+    needs: recover
+    if: needs.recover.outputs.handover_attempt != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: 미배정 Job 재실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_API_RETRY_SECONDS: 30
+          DELIVERY_RUN_ID: ${{ github.event.workflow_run.id }}
+          DELIVERY_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DELIVERY_RUN_ATTEMPT: ${{ needs.recover.outputs.handover_attempt }}
+          RECOVERY_RERUN_AT: ${{ needs.recover.outputs.rerun_at }}
+          RECOVERY_RESUMED: true
+          DELIVERY_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: scripts/ci/recover_delivery.sh

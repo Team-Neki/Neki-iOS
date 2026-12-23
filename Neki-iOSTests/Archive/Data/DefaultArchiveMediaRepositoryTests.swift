@@ -75,4 +75,40 @@ struct DefaultArchiveMediaRepositoryTests {
         #expect(openCount == 0)
         #expect(pasteboard.numberOfItems == 0)
     }
+
+    @Test("인스타그램을 열지 못하면 클립보드에 넣은 사진을 치운다")
+    func shareInstagramStory_whenOpenFails_clearsPhoto() async {
+        var itemCountWhenOpening = 0
+        let repository = DefaultArchiveMediaRepository(
+            pasteboard: pasteboard,
+            canOpenURL: { _ in true },
+            openURL: { _ in
+                itemCountWhenOpening = pasteboard.numberOfItems
+                return false
+            }
+        )
+
+        await #expect(throws: (any Error).self) {
+            try await repository.shareInstagramStory(imageData: imageData)
+        }
+        #expect(itemCountWhenOpening == 1)
+        #expect(pasteboard.numberOfItems == 0)
+    }
+
+    @Test("인스타그램을 여는 사이 다른 것이 복사됐으면 열지 못해도 클립보드를 그대로 둔다")
+    func shareInstagramStory_whenPasteboardChanged_keepsPasteboard() async {
+        let repository = DefaultArchiveMediaRepository(
+            pasteboard: pasteboard,
+            canOpenURL: { _ in true },
+            openURL: { _ in
+                pasteboard.string = "그사이 복사한 글"
+                return false
+            }
+        )
+
+        await #expect(throws: (any Error).self) {
+            try await repository.shareInstagramStory(imageData: imageData)
+        }
+        #expect(pasteboard.hasStrings)
+    }
 }

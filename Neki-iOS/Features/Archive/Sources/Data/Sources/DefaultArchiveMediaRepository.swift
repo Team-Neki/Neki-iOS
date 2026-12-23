@@ -72,7 +72,10 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
             pasteboardItems,
             options: [.expirationDate: now().addingTimeInterval(60 * 5)]
         )
+        let photoChangeCount = pasteboard.changeCount
         guard await openURL(urlScheme) else {
+            // 넘기지 못한 사진은 클립보드에서 치웁니다. 그사이 다른 것이 복사됐으면 그대로 둡니다.
+            if pasteboard.changeCount == photoChangeCount { pasteboard.items = [] }
             throw ArchiveMediaError.instagramStoryUnavailable
         }
     }

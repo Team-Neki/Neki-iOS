@@ -8,7 +8,7 @@
 import SwiftUI
 
 public enum ArchiveFooterStyle {
-    case detail    // 사진 상세 화면 (즐겨찾기, 메모 아이콘)
+    case detail    // 사진 상세 화면 (즐겨찾기, 메모, 공유 아이콘)
     case selection // 사진 선택 화면 (다운로드, 복제, 이동, 삭제 + 텍스트)
 }
 
@@ -26,6 +26,7 @@ struct ArchiveImageFooter: View {
     let onDelete: () -> Void
     let onFavorite: (() -> Void)?
     let onTapMemo: (() -> Void)?
+    let onShare: (() -> Void)?
     let onDuplicate: (() -> Void)?
     let onMove: (() -> Void)?
     
@@ -40,6 +41,7 @@ struct ArchiveImageFooter: View {
         onDelete: @escaping () -> Void,
         onFavorite: (() -> Void)? = nil,
         onTapMemo: (() -> Void)? = nil,
+        onShare: (() -> Void)? = nil,
         onDuplicate: (() -> Void)? = nil,
         onMove: (() -> Void)? = nil
     ) {
@@ -51,6 +53,7 @@ struct ArchiveImageFooter: View {
         self.onDelete = onDelete
         self.onFavorite = onFavorite
         self.onTapMemo = onTapMemo
+        self.onShare = onShare
         self.onDuplicate = onDuplicate
         self.onMove = onMove
     }
@@ -149,6 +152,14 @@ extension ArchiveImageFooter {
                 Button(action: onTapMemo) {
                     Image(hasMemo ? .iconNoteFill : .iconNote)
                         .foregroundStyle(.gray700)
+                }
+                .padding(.leading, 16)
+            }
+            
+            // 공유 아이콘은 시안대로 24pt 그대로 두어, 메모 아이콘과의 간격이 16으로 보이게 합니다.
+            if let onShare = onShare {
+                Button(action: onShare) {
+                    Image(.iconShare)
                 }
                 .padding(.leading, 16)
             }

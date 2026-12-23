@@ -26,6 +26,7 @@ struct ArchiveClient {
     public var clearCache: () async throws -> Void
     public var duplicatePhoto: (_ photoIDs: [Int], _ targetFolderIDs: [Int]) async throws -> Void
     public var movePhoto: (_ sourceFolderId: Int, _ photoIDs: [Int], _ targetFolderIDs: [Int]) async throws -> Void
+    public var issueShareLink: (_ storageKey: String) async throws -> PhotoShareLink
 }
 
 extension ArchiveClient: DependencyKey {
@@ -77,6 +78,9 @@ extension ArchiveClient: DependencyKey {
             },
             movePhoto: { sourceFolderId, photoIDs, targetFolderIDs in
                 try await archiveRepository.movePhoto(sourceFolderId: sourceFolderId, photoIDs: photoIDs, targetFolderIDs: targetFolderIDs)
+            },
+            issueShareLink: { storageKey in
+                try await archiveRepository.issueShareLink(storageKey: storageKey)
             }
         )
     }

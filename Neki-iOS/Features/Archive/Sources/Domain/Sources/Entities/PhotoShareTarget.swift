@@ -11,6 +11,6 @@
 enum PhotoShareTarget: CaseIterable, Equatable, Sendable {
     /// 사진을 그대로 인스타그램 스토리로 넘깁니다.
     case instagramStory
-    /// 카카오톡으로 사진 공유 링크를 보냅니다.
+    /// 사진의 공유 링크를 발급받아 카카오톡으로 보냅니다.
     case kakaoTalk
 }

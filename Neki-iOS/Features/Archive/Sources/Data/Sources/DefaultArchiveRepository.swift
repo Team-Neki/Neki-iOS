@@ -91,6 +91,15 @@ extension DefaultArchiveRepository {
         isAlbumCacheDirty = true
         return data.folderId
     }
+
+    func issueShareLink(storageKey: String) async throws -> PhotoShareLink {
+        let request = ShareLinkDTO.Request(storageKey: storageKey)
+        let result: BaseResponseDTO<ShareLinkDTO.Response>
+        do { result = try await networkProvider.request(endpoint: ArchiveEndpoint.issueShareLink(request: request)) }
+        catch { throw mapArchiveRequestError(error) }
+        guard let shareLink = result.data?.toEntity() else { throw NetworkError.responseDecodingError }
+        return shareLink
+    }
 }
 
 // MARK: - Read

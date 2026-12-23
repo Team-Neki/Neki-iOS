@@ -27,6 +27,8 @@ struct ArchiveClient {
     public var duplicatePhoto: (_ photoIDs: [Int], _ targetFolderIDs: [Int]) async throws -> Void
     public var movePhoto: (_ sourceFolderId: Int, _ photoIDs: [Int], _ targetFolderIDs: [Int]) async throws -> Void
     public var issueShareLink: (_ storageKey: String) async throws -> PhotoShareLink
+    /// 공유받은 사진을 보관함에 저장합니다. `folderId`를 넘기면 그 앨범에도 담습니다. 더 볼 수 없는 링크면 `ReceivedPhotoError.linkUnavailable`을 던집니다.
+    public var saveReceivedPhoto: (_ token: String, _ folderId: Int?) async throws -> Void
 }
 
 extension ArchiveClient: DependencyKey {
@@ -81,6 +83,9 @@ extension ArchiveClient: DependencyKey {
             },
             issueShareLink: { storageKey in
                 try await archiveRepository.issueShareLink(storageKey: storageKey)
+            },
+            saveReceivedPhoto: { token, folderId in
+                try await archiveRepository.saveReceivedPhoto(token: token, folderID: folderId)
             }
         )
     }

@@ -23,3 +23,16 @@ struct ReceivedPhotoEndpoint: Endpoint {
         HTTPResponseConstraint(allowedContentTypes: [.jpeg, .png, .webP, .json])
     }
 }
+
+/// 공유 링크의 토큰으로 사진을 내 보관함에 저장합니다. 사진을 다시 올리지 않습니다.
+struct SaveReceivedPhotoEndpoint: Endpoint {
+    let request: SaveReceivedPhotoRequestDTO
+
+    var path: String { "photos/shared" }
+    var method: HTTPMethodType { .post }
+    var contentType: HTTPContentType { .json }
+    var body: (any Encodable)? { request }
+    var authorizationType: AuthorizationType { .bearer }
+    /// 본문의 토큰만 있으면 로그인 없이 사진을 볼 수 있어, 본문을 로그에 남기지 않습니다.
+    var networkLogPolicy: NetworkLogPolicy { .metadataOnly }
+}

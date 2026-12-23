@@ -107,6 +107,7 @@ struct DefaultArchiveRepositoryTests {
 
         #expect(endpoint.path == "media/shares")
         #expect(endpoint.method == .post)
+        #expect(endpoint.networkLogPolicy == .metadataOnly)
     }
 
     @Test("정렬 조건이 바뀌면 해당 scope만 첫 페이지부터 다시 조회한다")

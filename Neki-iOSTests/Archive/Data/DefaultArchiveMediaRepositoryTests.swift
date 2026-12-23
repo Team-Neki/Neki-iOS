@@ -55,4 +55,24 @@ struct DefaultArchiveMediaRepositoryTests {
         let appID = try #require(queryItems?.first { $0.name == "source_application" }?.value)
         #expect(Int(appID) != nil)
     }
+
+    @Test("원본을 받는 동안 사진 상세를 나갔으면 사진을 클립보드에 넣지 않고 인스타그램도 열지 않는다")
+    func shareInstagramStory_whenCancelled_doesNotOpen() async {
+        var openCount = 0
+        let repository = DefaultArchiveMediaRepository(
+            pasteboard: pasteboard,
+            canOpenURL: { _ in true },
+            openURL: { _ in
+                openCount += 1
+                return true
+            }
+        )
+
+        let share = Task { try await repository.shareInstagramStory(imageData: imageData) }
+        share.cancel()
+
+        await #expect(throws: CancellationError.self) { try await share.value }
+        #expect(openCount == 0)
+        #expect(pasteboard.numberOfItems == 0)
+    }
 }

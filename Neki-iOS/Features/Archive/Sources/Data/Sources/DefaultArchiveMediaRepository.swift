@@ -59,6 +59,8 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
 
     @MainActor
     func shareInstagramStory(imageData: Data) async throws {
+        // 원본을 받는 동안 사진 상세를 나갔으면 인스타그램을 열지 않습니다.
+        try Task.checkCancellation()
         guard let urlScheme = instagramStoryURL,
               canOpenURL(urlScheme)
         else { throw ArchiveMediaError.instagramStoryUnavailable }

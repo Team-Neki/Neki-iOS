@@ -13,13 +13,22 @@ import UIKit
 struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
     private let now: @Sendable () -> Date
     private let facebookAppID: String
+    private let pasteboard: UIPasteboard
+    private let canOpenURL: @MainActor @Sendable (URL) -> Bool
+    private let openURL: @MainActor @Sendable (URL) async -> Bool
 
     init(
         now: @escaping @Sendable () -> Date = Date.init,
-        facebookAppID: String = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String ?? ""
+        facebookAppID: String = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String ?? "",
+        pasteboard: UIPasteboard = .general,
+        canOpenURL: @escaping @MainActor @Sendable (URL) -> Bool = { UIApplication.shared.canOpenURL($0) },
+        openURL: @escaping @MainActor @Sendable (URL) async -> Bool = { await UIApplication.shared.open($0) }
     ) {
         self.now = now
         self.facebookAppID = facebookAppID
+        self.pasteboard = pasteboard
+        self.canOpenURL = canOpenURL
+        self.openURL = openURL
     }
 
     func fetchOriginalImageData(from url: URL) async throws -> Data {
@@ -45,23 +54,23 @@ struct DefaultArchiveMediaRepository: ArchiveMediaRepository {
     @MainActor
     func canShareInstagramStory() -> Bool {
         guard let urlScheme = instagramStoryURL else { return false }
-        return UIApplication.shared.canOpenURL(urlScheme)
+        return canOpenURL(urlScheme)
     }
 
     @MainActor
     func shareInstagramStory(imageData: Data) async throws {
         guard let urlScheme = instagramStoryURL,
-              UIApplication.shared.canOpenURL(urlScheme)
+              canOpenURL(urlScheme)
         else { throw ArchiveMediaError.instagramStoryUnavailable }
 
         let pasteboardItems: [[String: Any]] = [
             ["com.instagram.sharedSticker.backgroundImage": imageData]
         ]
-        UIPasteboard.general.setItems(
+        pasteboard.setItems(
             pasteboardItems,
             options: [.expirationDate: now().addingTimeInterval(60 * 5)]
         )
-        guard await UIApplication.shared.open(urlScheme) else {
+        guard await openURL(urlScheme) else {
             throw ArchiveMediaError.instagramStoryUnavailable
         }
     }

@@ -99,6 +99,8 @@ private extension NearPhotoBoothListSheet {
             .padding(.top, Constants.listTopPadding)
             .padding(.bottom, listBottomPadding)
         }
+        // 스크롤 막대도 화면 아래로 가려지지 않고 드러난 영역 안에서 움직이게 합니다.
+        .contentMargins(.bottom, listBottomPadding, for: .scrollIndicators)
     }
 
     /// 시트에 가려진 만큼 목록 아래에 두는 여백입니다. 낮은 높이에서도 마지막 항목까지 올려 볼 수 있게 합니다.

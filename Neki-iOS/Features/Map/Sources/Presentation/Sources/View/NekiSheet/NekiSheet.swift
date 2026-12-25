@@ -11,15 +11,22 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
     @Environment(\.sheetConfiguration) private var configuration
     @Binding var selection: NekiSheetDetent
     @State private var translation: CGFloat = .zero
-    @State private var isContentScrollAtTop: Bool = true
-    @State private var isDraggingSheet: Bool = false
     @State private var controllerHeight: CGFloat = .zero
+    @GestureState private var isHandleDragging: Bool = false
     
     let controllers: () -> Controllers
     let content: () -> Content
     
     private let controllerSpacing: CGFloat = 12
     private let indicatorAreaHeight: CGFloat = 24
+    /// 손잡이 터치 영역을 시트 위쪽 바깥으로 넓히는 길이입니다. 시트 위 버튼과의 간격(`controllerSpacing`)보다 짧게 둡니다.
+    private let handleTopExtension: CGFloat = 8
+    /// 손잡이 터치 영역을 시트 내용 쪽으로 넓히는 길이입니다. 내용 첫 줄 위의 여백 안에 들어갑니다.
+    private let handleBottomExtension: CGFloat = 12
+    /// 손잡이를 탭할 때의 작은 흔들림을 드래그로 보지 않을 거리입니다.
+    private let handleMinimumDragDistance: CGFloat = 4
+    /// 시트를 끝까지 끌어올릴 때 시트 위 버튼이 서서히 사라지는 구간의 길이입니다.
+    private let controllerFadeDistance: CGFloat = 60
     
     /// 시트 위에 지도 버튼을 띄우는 높이인지 여부입니다. 결과 없음 높이에서도 띄워 현위치로 옮길 수 있게 합니다.
     var isControllersVisible: Bool {
@@ -30,46 +37,44 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
     
     public var body: some View {
         GeometryReader { proxy in
-            let layout = layout(in: proxy.size.height)
+            let layout = NekiSheetLayout(
+                selection: selection,
+                detents: configuration.detents,
+                totalHeight: proxy.size.height,
+                bottomInset: configuration.bottomInset,
+                topInset: configuration.topInset
+            )
+            let sheetHeight = layout.height(draggedBy: translation)
             
-            VStack(spacing: controllerSpacing) {
-                if isControllersVisible {
-                    controllers()
-                        .measureHeight { controllerHeight = $0 }
-                }
-                
-                VStack(spacing: .zero) {
-                    indicator
-                    content()
-                        .environment(\.nekiSheetScrollStateHandler, .init { isAtTop in
-                            guard isContentScrollAtTop != isAtTop else { return }
-                            isContentScrollAtTop = isAtTop
-                        })
-                        .environment(\.nekiSheetVisibleContentHeight, visibleContentHeight(of: layout))
-                }
-                .background(configuration.backgroundColor)
-                .clipShape(PresentationCornerShape(radius: configuration.cornerRadius, corners: [.topLeft, .topRight]))
+            VStack(spacing: .zero) {
+                indicator
+                content()
+                    .environment(\.nekiSheetVisibleContentHeight, max(sheetHeight - indicatorAreaHeight, .zero))
+                    .environment(\.nekiSheetHiddenContentHeight, layout.maxHeight - layout.currentHeight)
             }
-            .frame(width: proxy.size.width, height: layout.maxHeight)
+            // 최대 높이보다 더 끌어올린 동안에는 시트 아래가 비지 않도록 그만큼 늘립니다.
+            .frame(width: proxy.size.width, height: max(layout.maxHeight, sheetHeight))
+            .background(configuration.backgroundColor)
+            .clipShape(PresentationCornerShape(radius: configuration.cornerRadius, corners: [.topLeft, .topRight]))
+            .overlay(alignment: .top) { handle(layout: layout) }
+            .overlay(alignment: .top) { controllersLayer(distanceToTop: layout.maxHeight - sheetHeight) }
             .shadow(
                 color: selection == .hidden ? .clear : configuration.shadowColor,
                 radius: selection == .hidden ? .zero : configuration.shadowRadius
             )
             .padding(.bottom, selection == .hidden ? 0 : configuration.bottomInset)
             .frame(height: proxy.size.height, alignment: .bottom)
-            .offset(y: max(.zero, layout.dragOffset - (isControllersVisible ? (controllerHeight + controllerSpacing) : .zero)))
-            .simultaneousGesture(
-                DragGesture()
-                    .onChanged { value in
-                        handleDragChanged(value)
-                    }
-                    .onEnded { value in
-                        handleDragEnded(value, layout: layout, proxyHeight: proxy.size.height)
-                    }
-            )
+            .offset(y: max(layout.maxHeight - sheetHeight, .zero))
             .allowsHitTesting(selection != .hidden)
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        // 끌지 않고 높이가 바뀔 때도 시트의 애니메이션으로 움직입니다. 이미 정해진 애니메이션이 있으면 그대로 따릅니다.
+        .transaction(value: selection) { $0.animation = $0.animation ?? configuration.animation }
+        .onChange(of: isHandleDragging) { _, isDragging in
+            // 전화나 알림으로 드래그가 끊기면 `onEnded`가 불리지 않으므로 여기서 원래 높이로 되돌립니다.
+            guard isDragging == false, translation != .zero else { return }
+            withAnimation(configuration.animation) { translation = .zero }
+        }
     }
 }
 
@@ -78,15 +83,37 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
 
 private extension NekiSheet {
     var indicator: some View {
-        VStack {
-            RoundedRectangle(cornerRadius: configuration.indicatorSize.height / 2)
-                .fill(configuration.indicatorColor)
-                .frame(width: configuration.indicatorSize.width, height: configuration.indicatorSize.height)
+        RoundedRectangle(cornerRadius: configuration.indicatorSize.height / 2)
+            .fill(configuration.indicatorColor)
+            .frame(width: configuration.indicatorSize.width, height: configuration.indicatorSize.height)
+            .frame(maxWidth: .infinity)
+            .frame(height: indicatorAreaHeight)
+    }
+    
+    /// 인디케이터 위에 겹치는 투명한 터치 영역입니다. 시트 높이는 이 영역으로만 조정합니다.
+    func handle(layout: NekiSheetLayout) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: handleTopExtension + indicatorAreaHeight + handleBottomExtension)
+            .contentShape(.rect)
+            .onTapGesture { withAnimation(configuration.animation) { selection = .large } }
+            .gesture(handleDragGesture(layout: layout))
+            .offset(y: -handleTopExtension)
+    }
+    
+    /// 시트 위쪽에 띄우는 버튼입니다. 시트와 함께 움직이되 시트의 높이 계산에는 영향을 주지 않습니다.
+    ///
+    /// 버튼이 최대 높이의 시트보다 위로 올라가 다른 화면 요소와 겹치기 전에 완전히 사라집니다.
+    @ViewBuilder
+    func controllersLayer(distanceToTop: CGFloat) -> some View {
+        if isControllersVisible {
+            let remainingDistance = distanceToTop - controllerHeight - controllerSpacing
+            controllers()
+                .measureHeight { controllerHeight = $0 }
+                .frame(height: .zero, alignment: .bottom)
+                .offset(y: -controllerSpacing)
+                .opacity(min(max(remainingDistance / controllerFadeDistance, .zero), 1))
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: indicatorAreaHeight)
-        .contentShape(.rect)
-        .onTapGesture { withAnimation(configuration.animation) { selection = .large } }
     }
 }
 
@@ -103,98 +130,28 @@ private extension NekiSheet {
             return Path(path.cgPath)
         }
     }
-    
-    struct SheetLayout {
-        let sortedHeights: [CGFloat]
-        let maxHeight: CGFloat
-        let currentHeight: CGFloat
-        let dragOffset: CGFloat
-    }
 }
 
 
 // MARK: - NekiSheet + Helper
 
 private extension NekiSheet {
-    func layout(in totalHeight: CGFloat) -> SheetLayout {
-        let inset = configuration.bottomInset
-        let topInset = configuration.topInset
-        let sortedHeights = configuration.detents.map { $0.resolve(in: totalHeight, inset: inset, topInset: topInset) }.sorted()
-        let targetHeight = selection.resolve(in: totalHeight, inset: inset, topInset: topInset)
-        let currentHeight = sortedHeights.min(by: { abs($0 - targetHeight) < abs($1 - targetHeight) }) ?? targetHeight
-        let maxHeight = sortedHeights.last ?? totalHeight
-        let baseOffset = maxHeight - currentHeight
-        let dragOffset = baseOffset + translation
+    /// 손잡이는 시트와 함께 움직이므로, 끈 거리가 흔들리지 않도록 화면 기준 좌표로 잽니다.
+    func handleDragGesture(layout: NekiSheetLayout) -> some Gesture {
+        DragGesture(minimumDistance: handleMinimumDragDistance, coordinateSpace: .global)
+            .updating($isHandleDragging) { _, isDragging, _ in isDragging = true }
+            .onChanged { translation = $0.translation.height }
+            .onEnded { settle(from: $0, layout: layout) }
+    }
+
+    /// 손잡이를 놓은 위치에서 가장 가까운 높이에 붙입니다.
+    func settle(from value: DragGesture.Value, layout: NekiSheetLayout) {
+        let releasedTranslation = value.translation.height
+        let velocity = layout.settlingVelocity(from: value.velocity.height, draggedBy: releasedTranslation)
         
-        return SheetLayout(
-            sortedHeights: sortedHeights,
-            maxHeight: maxHeight,
-            currentHeight: currentHeight,
-            dragOffset: dragOffset
-        )
-    }
-
-    /// 시트 내용 중 화면에 드러난 높이입니다.
-    ///
-    /// 끌고 있는 만큼 더하거나 빼고, 손잡이 영역은 뺍니다.
-    func visibleContentHeight(of layout: SheetLayout) -> CGFloat {
-        let visibleSheetHeight = min(max(layout.currentHeight - translation, .zero), layout.maxHeight)
-        return max(visibleSheetHeight - indicatorAreaHeight, .zero)
-    }
-
-    func shouldHandleSheetDrag(_ value: DragGesture.Value) -> Bool {
-        let horizontalDistance = abs(value.translation.width)
-        let verticalDistance = abs(value.translation.height)
-        guard verticalDistance > horizontalDistance else { return false }
-        guard selection == .large else { return true }
-        return value.translation.height > .zero && isContentScrollAtTop
-    }
-
-    func handleDragChanged(_ value: DragGesture.Value) {
-        guard shouldHandleSheetDrag(value) else {
-            isDraggingSheet = false
+        withAnimation(configuration.settlingAnimation(initialVelocity: velocity)) {
+            selection = layout.nearestDetent(draggedBy: releasedTranslation) ?? selection
             translation = .zero
-            return
-        }
-
-        isDraggingSheet = true
-        translation = value.translation.height
-    }
-
-    func handleDragEnded(
-        _ value: DragGesture.Value,
-        layout: SheetLayout,
-        proxyHeight: CGFloat
-    ) {
-        guard isDraggingSheet else {
-            translation = .zero
-            return
-        }
-
-        let inset = configuration.bottomInset
-        let topInset = configuration.topInset
-        let predictedHeight = layout.currentHeight - value.translation.height
-        let interactiveDetents = configuration.detents.filter { $0 != .hidden }
-        let interactiveHeights = interactiveDetents.map { $0.resolve(in: proxyHeight, inset: inset, topInset: topInset) }
-        let closestHeight = interactiveHeights.min(by: { abs($0 - predictedHeight) < abs($1 - predictedHeight) }) ?? layout.currentHeight
-
-        guard let newDetent = interactiveDetents.first(where: {
-            abs($0.resolve(in: proxyHeight, inset: inset, topInset: topInset) - closestHeight) < 1.0
-        }) else {
-            return resetDragState()
-        }
-
-        withAnimation(configuration.animation) {
-            selection = newDetent
-            translation = .zero
-            isDraggingSheet = false
-        }
-    }
-
-    func resetDragState() {
-        withAnimation(configuration.animation) {
-            translation = .zero
-            isDraggingSheet = false
         }
     }
 }
@@ -255,28 +212,6 @@ public extension View {
 }
 
 
-// MARK: - NekiSheetScrollStateHandler
-
-struct NekiSheetScrollStateHandler {
-    var updateIsAtTop: (Bool) -> Void
-
-    init(updateIsAtTop: @escaping (Bool) -> Void = { _ in }) {
-        self.updateIsAtTop = updateIsAtTop
-    }
-}
-
-private struct NekiSheetScrollStateHandlerKey: EnvironmentKey {
-    static let defaultValue = NekiSheetScrollStateHandler()
-}
-
-extension EnvironmentValues {
-    var nekiSheetScrollStateHandler: NekiSheetScrollStateHandler {
-        get { self[NekiSheetScrollStateHandlerKey.self] }
-        set { self[NekiSheetScrollStateHandlerKey.self] = newValue }
-    }
-}
-
-
 // MARK: - NekiSheetVisibleContentHeight
 
 private struct NekiSheetVisibleContentHeightKey: EnvironmentKey {
@@ -291,6 +226,23 @@ extension EnvironmentValues {
     var nekiSheetVisibleContentHeight: CGFloat? {
         get { self[NekiSheetVisibleContentHeightKey.self] }
         set { self[NekiSheetVisibleContentHeightKey.self] = newValue }
+    }
+}
+
+
+// MARK: - NekiSheetHiddenContentHeight
+
+private struct NekiSheetHiddenContentHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = .zero
+}
+
+extension EnvironmentValues {
+    /// 시트 내용 중 화면 아래로 밀려 가려진 높이입니다. 시트를 끄는 동안에는 바뀌지 않고, 높이가 정해지면 바뀝니다.
+    ///
+    /// 스크롤하는 내용의 아래쪽 여백으로 두면 낮은 높이에서도 마지막 항목까지 올려 볼 수 있습니다.
+    var nekiSheetHiddenContentHeight: CGFloat {
+        get { self[NekiSheetHiddenContentHeightKey.self] }
+        set { self[NekiSheetHiddenContentHeightKey.self] = newValue }
     }
 }
 

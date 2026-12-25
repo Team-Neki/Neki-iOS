@@ -853,7 +853,6 @@ public struct NaverMapView: View {
         }
         .nekiSheet(selection: $store.detent) {
             NearPhotoBoothListSheet(store: store.scope(state: \.photoBoothListState, action: \.photoBoothListAction))
-                .scrollDisabled(store.detent != .large)
         } controllers: {
             mapControllers()
         }
@@ -861,7 +860,6 @@ public struct NaverMapView: View {
         .nekiSheetTopInset(Constants.searchFieldTopPadding + searchFieldHeight + Constants.sheetSpacingBelowSearchField)
         .nekiSheetBottomInset()
         .nekiSheetDetents(store.sheetDetents)
-        .animation(.easeOut(duration: Constants.animationDuration), value: store.detent)
         .animation(.easeOut(duration: Constants.animationDuration), value: store.selectedBooth?.id)
         // 검색 화면은 지도 화면의 검색 모드라 새 화면으로 띄우지 않고 지도 위에 겹쳐 그립니다.
         // 시트·버튼보다 위, 알림보다 아래에 그려지도록 이 자리에 둡니다.
@@ -979,7 +977,7 @@ private extension NaverMapView {
                         action: { store.send(.didTapFavoriteMarkerFilterButton) }
                     )
                     // 검색 결과를 보는 동안에는 숨기되 자리는 남깁니다.
-                    // 시트는 버튼 묶음의 높이를 재서 위치를 정하므로, 검색을 시작하고 끝낼 때 그 높이가 바뀌지 않게 합니다.
+                    // 검색을 시작하고 끝낼 때 버튼 묶음의 높이가 바뀌지 않게 합니다.
                     if store.isFavoriteMarkerFilterButtonVisible {
                         favoriteButton
                     } else {

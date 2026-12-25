@@ -151,7 +151,8 @@ struct AlbumSelectionFeature {
                 let targetFolderIDs = Array(state.selectedAlbumIDs)
                 let albumCount = targetFolderIDs.count
                 
-                state.isLoading = true
+                // 업로드하는 동안의 로딩은 이 목록을 띄운 팝업이 보여 줍니다.
+                state.isLoading = purpose != .upload
                 let photoIDs = state.photoIDs
                 let currentAlbumId = state.currentAlbumId
                 

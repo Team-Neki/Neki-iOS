@@ -264,6 +264,31 @@ struct MainTabCoordinator {
                 }
                 return .none
 
+            case let .destination(.presented(.receivedPhoto(.delegate(.didSavePhoto(album))))):
+                // 보관함으로 돌아가면 저장한 사진이 바로 보이도록, 보관함의 사진과 앨범을 미리 새로 불러옵니다.
+                let refreshArchive = Effect<Action>.merge(
+                    .send(.archive(.root(.fetchPhotos))),
+                    .send(.archive(.root(.fetchAlbums)))
+                )
+                guard let album else { return refreshArchive }
+                state.toast = NekiToastItem("사진을 앨범에 추가했어요.", style: .success)
+                return .merge(
+                    refreshArchive,
+                    .run { @MainActor send in
+                        // 고른 앨범을 사진 화면 아래에 움직임 없이 먼저 연 다음, 사진 화면을 닫습니다.
+                        // 한꺼번에 바꾸면 화면이 내려가는 사이로 앨범이 옆에서 밀려 들어오고, 먼저 닫으면 보관함 첫 화면에 들어온 것으로 잘못 남습니다.
+                        var withoutAnimation = Transaction()
+                        withoutAnimation.disablesAnimations = true
+                        send(.archive(.root(.afterUploadNavigateToAlbumDetail(album))), transaction: withoutAnimation)
+                        send(.destination(.dismiss))
+                    }
+                )
+
+            case .destination(.presented(.receivedPhoto(.delegate(.linkUnavailable)))):
+                state.destination = nil
+                state.isReceivedPhotoUnavailableAlertPresented = true
+                return .none
+
             case let .route(request):
                 return route(state: &state, to: request)
                 

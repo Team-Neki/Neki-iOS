@@ -158,18 +158,35 @@ struct AppCoordinatorTests {
         }
     }
 
-    @Test("공유받은 사진을 보는 중에 로그인이 만료되면 다시 로그인한 뒤 그 사진으로 돌아간다")
-    func userSessionExpired_whileShowingReceivedPhoto_keepsItsRoute() async {
-        var mainTabState = MainTabCoordinator.State()
-        mainTabState.loadingReceivedPhotoToken = Self.receivedPhotoToken
-        var state = AppCoordinator.State()
-        state.route = .mainTab(mainTabState)
-        let store = makeStore(initialState: state, records: LockIsolated([]))
+    @Test("공유받은 사진을 불러오거나 보는 중에 로그인이 만료되면, 다시 로그인한 뒤 그 사진을 다시 연다")
+    func userSessionExpired_withReceivedPhoto_reopensAfterLogin() async throws {
+        let imageData = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).pngData { _ in }
+        var loadingState = MainTabCoordinator.State()
+        loadingState.loadingReceivedPhotoToken = Self.receivedPhotoToken
+        var showingState = MainTabCoordinator.State()
+        showingState.destination = .receivedPhoto(try #require(ReceivedPhotoFeature.State(
+            token: Self.receivedPhotoToken,
+            photo: ReceivedPhoto(imageData: imageData, expiresAt: nil)
+        )))
 
-        await store.send(.userSessionStatusChanged(.expired)).finish()
+        for mainTabState in [loadingState, showingState] {
+            let fetchedTokens = LockIsolated<[String]>([])
+            var state = AppCoordinator.State()
+            state.$hasSeenOnboarding.withLock { $0 = true }
+            state.route = .mainTab(mainTabState)
+            let store = makeStore(initialState: state, records: LockIsolated([])) {
+                $0.receivedPhotoClient.fetchPhoto = { token in
+                    fetchedTokens.withValue { $0.append(token) }
+                    throw ReceivedPhotoError.linkUnavailable
+                }
+            }
 
-        #expect(mainTab(of: store) == nil)
-        #expect(store.pendingRouteRequest == .receivedPhoto(token: Self.receivedPhotoToken))
+            await store.send(.userSessionStatusChanged(.expired)).finish()
+            #expect(mainTab(of: store) == nil)
+
+            await store.send(.route(.auth(.delegate(.moveToMainTab(user, completion: .loggedIn))))).finish()
+            #expect(fetchedTokens.value == [Self.receivedPhotoToken])
+        }
     }
 
     @Test("앱이 다시 활성화되면 메인 탭 알림 안내에 알려 설정에서 돌아온 것을 마무리한다")

@@ -90,11 +90,11 @@ public struct LoginView: View {
 private extension View {
     func recentLoginTooltip(isPresented: Bool) -> some View {
         overlay(alignment: .topTrailing) {
-            if isPresented {
-                RecentLoginTooltip()
-                    .padding(.trailing, RecentLoginTooltip.Constants.buttonTrailingInset)
-                    .allowsHitTesting(false)
-            }
+            // `if`로 감싸면 툴팁의 `alignmentGuide`가 `overlay`에 전달되지 않아 `opacity`로 표시 여부를 제어
+            RecentLoginTooltip()
+                .padding(.trailing, RecentLoginTooltip.Constants.buttonTrailingInset)
+                .opacity(isPresented ? 1 : 0)
+                .allowsHitTesting(false)
         }
         .accessibilityValue(isPresented ? RecentLoginTooltip.Constants.title : "")
     }

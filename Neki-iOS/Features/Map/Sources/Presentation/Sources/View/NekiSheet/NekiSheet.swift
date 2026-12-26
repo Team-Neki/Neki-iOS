@@ -45,12 +45,13 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
                 topInset: configuration.topInset
             )
             let sheetHeight = layout.height(draggedBy: translation)
+            let hiddenHeight = max(layout.maxHeight - sheetHeight, .zero)
             
             VStack(spacing: .zero) {
                 indicator
                 content()
                     .environment(\.nekiSheetVisibleContentHeight, max(sheetHeight - indicatorAreaHeight, .zero))
-                    .environment(\.nekiSheetHiddenContentHeight, layout.maxHeight - layout.currentHeight)
+                    .environment(\.nekiSheetHiddenContentHeight, hiddenHeight)
             }
             // 최대 높이보다 더 끌어올린 동안에는 시트 아래가 비지 않도록 그만큼 늘립니다.
             .frame(width: proxy.size.width, height: max(layout.maxHeight, sheetHeight))
@@ -64,7 +65,7 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
             )
             .padding(.bottom, selection == .hidden ? 0 : configuration.bottomInset)
             .frame(height: proxy.size.height, alignment: .bottom)
-            .offset(y: max(layout.maxHeight - sheetHeight, .zero))
+            .offset(y: hiddenHeight)
             .allowsHitTesting(selection != .hidden)
         }
         .ignoresSafeArea(.container, edges: .bottom)
@@ -237,7 +238,7 @@ private struct NekiSheetHiddenContentHeightKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// 시트 내용 중 화면 아래로 밀려 가려진 높이입니다. 시트를 끄는 동안에는 바뀌지 않고, 높이가 정해지면 바뀝니다.
+    /// 시트 내용 중 화면 아래로 밀려 가려진 높이입니다. 시트를 끄는 동안에도 따라 바뀝니다.
     ///
     /// 스크롤하는 내용의 아래쪽 여백으로 두면 낮은 높이에서도 마지막 항목까지 올려 볼 수 있습니다.
     var nekiSheetHiddenContentHeight: CGFloat {

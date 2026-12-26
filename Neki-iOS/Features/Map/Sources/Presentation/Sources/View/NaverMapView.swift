@@ -866,6 +866,8 @@ public struct NaverMapView: View {
         // 검색 중 키보드가 올라와도 지도 크기가 바뀌지 않도록 지도 쪽은 키보드 영역을 무시하고,
         // 가려진 지도는 VoiceOver가 읽지 않게 합니다.
         .ignoresSafeArea(.keyboard)
+        // 묶지 않으면 아래의 `false`가 안쪽까지 덮어써서, 투명해진 시트 위 버튼도 VoiceOver가 읽습니다.
+        .accessibilityElement(children: .contain)
         .accessibilityHidden(store.isSearchPresented)
         .overlay {
             if store.isSearchPresented {

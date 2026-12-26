@@ -28,13 +28,6 @@ public struct NekiSheet<Content: View, Controllers: View>: View {
     /// 시트를 끝까지 끌어올릴 때 시트 위 버튼이 서서히 사라지는 구간의 길이입니다.
     private let controllerFadeDistance: CGFloat = 60
     
-    /// 시트 위에 지도 버튼을 띄우는 높이인지 여부입니다. 결과 없음 높이에서도 띄워 현위치로 옮길 수 있게 합니다.
-    var isControllersVisible: Bool {
-        selection == MapFeature.SheetStage.first.detent
-            || selection == MapFeature.SheetStage.second.detent
-            || selection == MapFeature.SheetStage.emptySearchResult.detent
-    }
-    
     public var body: some View {
         GeometryReader { proxy in
             let layout = NekiSheetLayout(
@@ -105,16 +98,15 @@ private extension NekiSheet {
     /// 시트 위쪽에 띄우는 버튼입니다. 시트와 함께 움직이되 시트의 높이 계산에는 영향을 주지 않습니다.
     ///
     /// 버튼이 최대 높이의 시트보다 위로 올라가 다른 화면 요소와 겹치기 전에 완전히 사라집니다.
-    @ViewBuilder
+    /// 뷰를 없애면 시트를 따라가지 못하고 제자리에서 사라지므로, 투명도로만 감춥니다.
     func controllersLayer(distanceToTop: CGFloat) -> some View {
-        if isControllersVisible {
-            let remainingDistance = distanceToTop - controllerHeight - controllerSpacing
-            controllers()
-                .measureHeight { controllerHeight = $0 }
-                .frame(height: .zero, alignment: .bottom)
-                .offset(y: -controllerSpacing)
-                .opacity(min(max(remainingDistance / controllerFadeDistance, .zero), 1))
-        }
+        let remainingDistance = distanceToTop - controllerHeight - controllerSpacing
+        let opacity = selection == .hidden ? .zero : min(max(remainingDistance / controllerFadeDistance, .zero), 1)
+        return controllers()
+            .measureHeight { controllerHeight = $0 }
+            .frame(height: .zero, alignment: .bottom)
+            .offset(y: -controllerSpacing)
+            .opacity(opacity)
     }
 }
 

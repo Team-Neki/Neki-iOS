@@ -10,10 +10,9 @@ import ComposableArchitecture
 import Kingfisher
 
 struct NearPhotoBoothListSheet: View {
-    @Environment(\.nekiSheetScrollStateHandler) private var sheetScrollStateHandler
+    @Environment(\.nekiSheetHiddenContentHeight) private var hiddenContentHeight
     @Bindable var store: StoreOf<PhotoBoothListFeature>
     @Namespace private var tabNamespace
-    @State private var isVerticalScrollAtTop: Bool = true
     @State private var favoriteButtonOverrides: [PhotoBooth.ID: Bool] = [:]
     @State private var pendingFavoriteRemovalIDs: Set<PhotoBooth.ID> = []
     @State private var pendingFavoriteRemovalBooths: IdentifiedArrayOf<PhotoBooth> = []
@@ -23,8 +22,8 @@ struct NearPhotoBoothListSheet: View {
     private let brandNameFormatter = PhotoBoothNameFormatter()
 
     private enum Constants {
-        static let verticalScrollCoordinateSpaceName = "NearPhotoBoothListSheet.VerticalScroll"
-        static let scrollTopThreshold: CGFloat = -1
+        /// 스크롤하는 내용의 첫 줄 위 여백입니다. 시트 손잡이의 터치 영역이 이 여백에 겹칩니다.
+        static let listTopPadding: CGFloat = 8
         /// 시트 손잡이(24pt)와 검색 결과 첫 줄 사이의 간격입니다.
         static let searchResultTopPadding: CGFloat = 4
         static let searchResultSectionSpacing: CGFloat = 4
@@ -53,11 +52,6 @@ struct NearPhotoBoothListSheet: View {
 
             listScrollView
         }
-        .onChange(of: store.isSearchResultPresented) { _, _ in
-            // 목록을 통째로 갈아 끼우면 스크롤이 맨 위로 돌아가므로 시트가 아는 위치도 함께 맞춥니다.
-            isVerticalScrollAtTop = true
-            sheetScrollStateHandler.updateIsAtTop(true)
-        }
         .modifier(SearchResultLoadingModifier(
             isSearchResultPresented: store.isSearchResultPresented,
             isLoading: isSearchResultLoading
@@ -72,8 +66,6 @@ struct NearPhotoBoothListSheet: View {
             pendingFavoriteRemovalBooths.removeAll()
             favoriteRemovalReferenceBooths.removeAll()
             favoriteButtonOverrides.removeAll()
-            isVerticalScrollAtTop = true
-            sheetScrollStateHandler.updateIsAtTop(true)
         }
     }
 }
@@ -84,42 +76,38 @@ struct NearPhotoBoothListSheet: View {
 private extension NearPhotoBoothListSheet {
     var listScrollView: some View {
         ScrollView(.vertical) {
-            verticalScrollTopReader
+            VStack {
+                if store.isSearchResultPresented {
+                    searchResultPhotoBoothListSection
+                } else {
+                    photoBoothBrandFilterOptionsSection
 
-            if store.isSearchResultPresented {
-                searchResultPhotoBoothListSection
-            } else {
-                photoBoothBrandFilterOptionsSection
+                    VStack(spacing: 12) {
+                        listTabBar
 
-                VStack(spacing: 12) {
-                    listTabBar
-
-                    Group {
-                        switch store.selectedTab {
-                        case .nearby:
-                            nearByPhotoBoothListSection
-                        case .favorite:
-                            favoritePhotoBoothListSection
+                        Group {
+                            switch store.selectedTab {
+                            case .nearby:
+                                nearByPhotoBoothListSection
+                            case .favorite:
+                                favoritePhotoBoothListSection
+                            }
                         }
                     }
                 }
             }
+            .padding(.top, Constants.listTopPadding)
+            .padding(.bottom, listBottomPadding)
         }
-        .coordinateSpace(name: Constants.verticalScrollCoordinateSpaceName)
-        .onPreferenceChange(NearPhotoBoothListScrollOffsetPreferenceKey.self) { offset in
-            updateVerticalScrollTopState(offset)
-        }
+        // 스크롤 막대도 화면 아래로 가려지지 않고 드러난 영역 안에서 움직이게 합니다.
+        .contentMargins(.bottom, listBottomPadding, for: .scrollIndicators)
     }
 
-    var verticalScrollTopReader: some View {
-        GeometryReader { proxy in
-            Color.clear
-                .preference(
-                    key: NearPhotoBoothListScrollOffsetPreferenceKey.self,
-                    value: proxy.frame(in: .named(Constants.verticalScrollCoordinateSpaceName)).minY
-                )
-        }
-        .frame(height: .zero)
+    /// 시트에 가려진 만큼 목록 아래에 두는 여백입니다. 낮은 높이에서도 마지막 항목까지 올려 볼 수 있게 합니다.
+    ///
+    /// 검색 결과는 목록 영역 자체를 드러난 높이에 맞추므로 여백을 두지 않습니다.
+    var listBottomPadding: CGFloat {
+        store.isSearchResultPresented ? .zero : hiddenContentHeight
     }
 
     var photoBoothBrandFilterOptionsSection: some View {
@@ -133,7 +121,6 @@ private extension NearPhotoBoothListSheet {
             }
             .scrollIndicators(.never)
             .contentMargins(.horizontal, 20, for: .scrollContent)
-            .scrollDisabled(false)
         } header: {
             HStack(spacing: .zero) {
                 Text("네컷 사진 브랜드")
@@ -579,13 +566,6 @@ private extension NearPhotoBoothListSheet {
     var displayedFavoriteBoothIDs: [PhotoBooth.ID] {
         displayedFavoriteBooths.map(\.id)
     }
-
-    func updateVerticalScrollTopState(_ offset: CGFloat) {
-        let isAtTop = offset >= Constants.scrollTopThreshold
-        guard isVerticalScrollAtTop != isAtTop else { return }
-        isVerticalScrollAtTop = isAtTop
-        sheetScrollStateHandler.updateIsAtTop(isAtTop)
-    }
 }
 
 
@@ -658,19 +638,5 @@ private struct SearchResultFailureView: View {
     var body: some View {
         PhotoBoothSearchMessageView(failure: failure)
             .frame(maxWidth: .infinity, minHeight: visibleContentHeight)
-    }
-}
-
-
-// MARK: - NearPhotoBoothListScrollOffsetPreferenceKey
-
-private struct NearPhotoBoothListScrollOffsetPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = .zero
-
-    static func reduce(
-        value: inout CGFloat,
-        nextValue: () -> CGFloat
-    ) {
-        value = nextValue()
     }
 }

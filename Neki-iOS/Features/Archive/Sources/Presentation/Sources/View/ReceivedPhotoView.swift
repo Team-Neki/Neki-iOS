@@ -38,6 +38,12 @@ struct ReceivedPhotoView: View {
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity)
         .background(.white)
+        .fullScreenCover(item: $store.scope(state: \.$selectUploadAlbum, action: \.selectUploadAlbum)) { store in
+            SelectUploadAlbumView(store: store)
+                .presentationBackground(.clear)
+        }
+        // 사진을 업로드할 때처럼 팝업이 아래에서 올라오지 않고 제자리에 바로 뜨게 합니다.
+        .transaction(value: store.selectUploadAlbum == nil) { $0.disablesAnimations = true }
         // 토스트가 저장 버튼을 반만 덮지 않고 버튼 자리에 겹치도록, 바닥에서 떨어진 만큼 내립니다.
         .padding(.bottom, Constants.toastBottomPadding)
         .nekiToast(item: $store.toast)
@@ -101,11 +107,12 @@ private extension ReceivedPhotoView {
                     .renderingMode(.template)
                     .resizable()
                     .frame(width: Constants.saveIconSize, height: Constants.saveIconSize)
-                Text("사진 저장하기")
+                Text(store.isSaved ? "저장 완료" : "사진 저장하기")
             }
-            .foregroundStyle(.gray900)
+            .foregroundStyle(store.isSaved ? .gray300 : .gray900)
         }
         .buttonStyle(.nekiCTA(.secondary))
+        .disabled(store.isSaved)
         // 넓은 화면에서는 버튼이 토스트보다 넓어, 토스트가 떠 있는 동안 양끝이 비치지 않게 가립니다.
         .opacity(store.toast == nil ? 1 : 0)
     }

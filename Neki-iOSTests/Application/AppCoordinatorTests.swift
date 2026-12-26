@@ -123,6 +123,72 @@ struct AppCoordinatorTests {
         #expect(mainTab(of: store)?.notificationGuide.entry == .regular)
     }
 
+    @Test("로그인하지 않은 채 공유 링크로 들어오면 로그인한 뒤 그 사진을 연다")
+    func onOpenURL_receivedPhoto_whenSignedOut_opensAfterLogin() async throws {
+        let fetchedTokens = LockIsolated<[String]>([])
+        var state = AppCoordinator.State()
+        state.route = .auth(LoginCoordinator.State())
+        let store = makeStore(initialState: state, records: LockIsolated([])) {
+            $0.receivedPhotoClient.fetchPhoto = { token in
+                fetchedTokens.withValue { $0.append(token) }
+                throw ReceivedPhotoError.linkUnavailable
+            }
+        }
+        let url = try #require(URL(string: "https://neki.suitestudy.com/app/share/photo/\(Self.receivedPhotoToken)"))
+
+        await store.send(.onOpenURL(url)).finish()
+        #expect(fetchedTokens.value.isEmpty)
+
+        await store.send(.route(.auth(.delegate(.moveToMainTab(user, completion: .loggedIn))))).finish()
+        #expect(fetchedTokens.value == [Self.receivedPhotoToken])
+        #expect(store.pendingRouteRequest == nil)
+    }
+
+    @Test("로그인이 만료되면 기다리던 화면은 비우되, 공유받은 사진은 다시 로그인한 뒤 열도록 남긴다")
+    func userSessionExpired_keepsOnlyReceivedPhotoRoute() async {
+        let receivedPhoto = AppRouteRequest.receivedPhoto(token: Self.receivedPhotoToken)
+        for (pending, expected) in [(receivedPhoto, receivedPhoto), (.archivePhoto(1), nil)] as [(AppRouteRequest, AppRouteRequest?)] {
+            var state = AppCoordinator.State()
+            state.pendingRouteRequest = pending
+            let store = makeStore(initialState: state, records: LockIsolated([]))
+
+            await store.send(.userSessionStatusChanged(.expired)).finish()
+
+            #expect(store.pendingRouteRequest == expected)
+        }
+    }
+
+    @Test("공유받은 사진을 불러오거나 보는 중에 로그인이 만료되면, 다시 로그인한 뒤 그 사진을 다시 연다")
+    func userSessionExpired_withReceivedPhoto_reopensAfterLogin() async throws {
+        let imageData = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).pngData { _ in }
+        var loadingState = MainTabCoordinator.State()
+        loadingState.loadingReceivedPhotoToken = Self.receivedPhotoToken
+        var showingState = MainTabCoordinator.State()
+        showingState.destination = .receivedPhoto(try #require(ReceivedPhotoFeature.State(
+            token: Self.receivedPhotoToken,
+            photo: ReceivedPhoto(imageData: imageData, expiresAt: nil)
+        )))
+
+        for mainTabState in [loadingState, showingState] {
+            let fetchedTokens = LockIsolated<[String]>([])
+            var state = AppCoordinator.State()
+            state.$hasSeenOnboarding.withLock { $0 = true }
+            state.route = .mainTab(mainTabState)
+            let store = makeStore(initialState: state, records: LockIsolated([])) {
+                $0.receivedPhotoClient.fetchPhoto = { token in
+                    fetchedTokens.withValue { $0.append(token) }
+                    throw ReceivedPhotoError.linkUnavailable
+                }
+            }
+
+            await store.send(.userSessionStatusChanged(.expired)).finish()
+            #expect(mainTab(of: store) == nil)
+
+            await store.send(.route(.auth(.delegate(.moveToMainTab(user, completion: .loggedIn))))).finish()
+            #expect(fetchedTokens.value == [Self.receivedPhotoToken])
+        }
+    }
+
     @Test("앱이 다시 활성화되면 메인 탭 알림 안내에 알려 설정에서 돌아온 것을 마무리한다")
     func scenePhaseChanged_active_forwardsToNotificationGuide() async {
         var mainTabState = MainTabCoordinator.State()
@@ -228,6 +294,8 @@ private extension AppCoordinatorTests {
             dependencies(&$0)
         }
     }
+
+    static let receivedPhotoToken = "q3Zb9Yx0vP2mK7tR1sW8nL4cF6hJ5dG0aE2uI9oB3xQ"
 
     func mainTab(of store: StoreOf<AppCoordinator>) -> MainTabCoordinator.State? {
         guard case let .mainTab(state) = store.route else { return nil }

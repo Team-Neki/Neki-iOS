@@ -39,6 +39,10 @@ struct MainTabCoordinator {
         var toast: NekiToastItem? = nil
         var isPermissionAlertPresented: Bool = false
         var isPushNotificationPermissionAlertPresented: Bool = false
+        /// 만료됐거나 삭제된 공유 링크로 들어왔다고 안내하는 중인지입니다.
+        var isReceivedPhotoUnavailableAlertPresented: Bool = false
+        /// 지금 불러오는 공유받은 사진의 토큰입니다.
+        var loadingReceivedPhotoToken: String?
         var notificationGuide: NotificationGuideFeature.State
 
         init(notificationGuideEntry: NotificationGuideEntry = .regular) {
@@ -56,6 +60,12 @@ struct MainTabCoordinator {
             }
         }
         
+        /// 불러오는 중이거나 보고 있는 공유받은 사진의 토큰입니다.
+        var receivedPhotoToken: String? {
+            guard case let .receivedPhoto(receivedPhoto) = destination else { return loadingReceivedPhotoToken }
+            return receivedPhoto.token
+        }
+        
         /// 지금 탭의 첫 화면이 맨 위에 있는지, QR·알림 목록처럼 탭 전체를 덮는 화면이 떠 있는지입니다.
         var firstScreenCoverage: FirstScreenCoverage {
             let isOnTop = switch selectedTab {
@@ -66,7 +76,7 @@ struct MainTabCoordinator {
             case .myPage: myPage.path.isEmpty
             }
             let isCovered = switch destination {
-            case .qrScan, .notificationList: true
+            case .qrScan, .notificationList, .receivedPhoto: true
             case .uploadSelection, .none: false
             }
             return FirstScreenCoverage(tab: selectedTab, isOnTop: isOnTop, isCovered: isCovered)
@@ -102,6 +112,7 @@ struct MainTabCoordinator {
         case pushNotificationListAuthorizationResponse(Result<UNAuthorizationStatus, Error>)
         case dismissPushNotificationPermissionAlert
         case openAppSettings
+        case receivedPhotoResponse(token: String, Result<ReceivedPhoto, Error>)
         case route(AppRouteRequest)
         
         case onAppear
@@ -118,6 +129,7 @@ struct MainTabCoordinator {
     @Dependency(\.qrScannerClient) private var qrScannerClient
     @Dependency(\.openURL) private var openURL
     @Dependency(\.pushNotificationClient) private var pushNotificationClient
+    @Dependency(\.receivedPhotoClient) private var receivedPhotoClient
     
     var body: some ReducerOf<Self> {
         BindingReducer()
@@ -238,6 +250,45 @@ struct MainTabCoordinator {
                     await openURL(url)
                 }
 
+            case let .receivedPhotoResponse(token, result):
+                // 불러오는 사이에 다른 링크로 들어왔으면 앞 사진은 열지 않습니다.
+                guard state.loadingReceivedPhotoToken == token else { return .none }
+                state.loadingReceivedPhotoToken = nil
+                switch result.map({ ReceivedPhotoFeature.State(token: token, photo: $0) }) {
+                case let .success(receivedPhoto?):
+                    state.destination = .receivedPhoto(receivedPhoto)
+                case .failure(ReceivedPhotoError.linkUnavailable):
+                    state.isReceivedPhotoUnavailableAlertPresented = true
+                case .success(nil), .failure:
+                    state.toast = NekiToastItem("사진을 불러오지 못했어요. 다시 시도해 주세요", style: .error)
+                }
+                return .none
+
+            case let .destination(.presented(.receivedPhoto(.delegate(.didSavePhoto(album))))):
+                // 보관함으로 돌아가면 저장한 사진이 바로 보이도록, 보관함의 사진과 앨범을 미리 새로 불러옵니다.
+                let refreshArchive = Effect<Action>.merge(
+                    .send(.archive(.root(.fetchPhotos))),
+                    .send(.archive(.root(.fetchAlbums)))
+                )
+                guard let album else { return refreshArchive }
+                state.toast = NekiToastItem("사진을 앨범에 추가했어요.", style: .success)
+                return .merge(
+                    refreshArchive,
+                    .run { @MainActor send in
+                        // 고른 앨범을 사진 화면 아래에 움직임 없이 먼저 연 다음, 사진 화면을 닫습니다.
+                        // 한꺼번에 바꾸면 화면이 내려가는 사이로 앨범이 옆에서 밀려 들어오고, 먼저 닫으면 보관함 첫 화면에 들어온 것으로 잘못 남습니다.
+                        var withoutAnimation = Transaction()
+                        withoutAnimation.disablesAnimations = true
+                        send(.archive(.root(.afterUploadNavigateToAlbumDetail(album))), transaction: withoutAnimation)
+                        send(.destination(.dismiss))
+                    }
+                )
+
+            case .destination(.presented(.receivedPhoto(.delegate(.linkUnavailable)))):
+                state.destination = nil
+                state.isReceivedPhotoUnavailableAlertPresented = true
+                return .none
+
             case let .route(request):
                 return route(state: &state, to: request)
                 
@@ -347,6 +398,7 @@ private extension MainTabCoordinator {
         to request: AppRouteRequest
     ) -> Effect<MainTabCoordinator.Action> {
         state.destination = nil
+        state.loadingReceivedPhotoToken = nil
 
         switch request {
         case .archive:
@@ -386,6 +438,21 @@ private extension MainTabCoordinator {
                 .send(.notificationGuide(.shareEntryStarted)),
                 .send(.archive(.root(.addPhotoFromShareExtension(appGroupID: appGroupID))))
             )
+
+        case let .receivedPhoto(token):
+            // 사진을 닫거나 더 볼 수 없는 링크면 앱 홈이 보이도록 먼저 돌려놓습니다.
+            state.selectedTab = .archive
+            state.archive.path.removeAll()
+            state.isReceivedPhotoUnavailableAlertPresented = false
+            state.loadingReceivedPhotoToken = token
+            return .concatenate(
+                .send(.notificationGuide(.shareEntryStarted)),
+                .run { send in
+                    await send(.receivedPhotoResponse(token: token, Result {
+                        try await receivedPhotoClient.fetchPhoto(token: token)
+                    }))
+                }
+            )
         }
     }
 }
@@ -396,6 +463,7 @@ extension MainTabCoordinator {
         case uploadSelection
         case qrScan(QRCodeScanFeature)
         case notificationList(PushNotificationListFeature)
+        case receivedPhoto(ReceivedPhotoFeature)
     }
     enum PendingPresentation {
         case gallery

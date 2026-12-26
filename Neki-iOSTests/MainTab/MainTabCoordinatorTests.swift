@@ -8,6 +8,7 @@
 import ComposableArchitecture
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import Neki_iOS
 
@@ -142,8 +143,12 @@ struct MainTabCoordinatorTests {
         let coverDismissed = store.send(.qrScanCoverDismissed)
         await waitUntil("앨범 묻기 팝업이 뜨지 않았습니다.") { store.archive.root.selectUploadAlbum != nil }
 
-        #expect(store.archive.root.selectUploadAlbum?.pendingUploadImages.map(\.id) == [image.id])
-        #expect(store.archive.root.selectUploadAlbum?.uploadMethod == .qr)
+        if case let .images(images, uploadMethod) = store.archive.root.selectUploadAlbum?.source {
+            #expect(images.map(\.id) == [image.id])
+            #expect(uploadMethod == .qr)
+        } else {
+            Issue.record("QR로 받은 사진이 앨범 묻기 팝업에 넘어가지 않았습니다.")
+        }
         #expect(store.archive.root.selectUploadAlbum?.viewMode == .prompt)
 
         // 팝업은 닫힐 때까지 끝나지 않는 표시 효과를 남기므로, 바깥을 눌러 닫은 뒤 효과가 모두 끝나기를 기다립니다.
@@ -263,6 +268,127 @@ struct MainTabCoordinatorTests {
     }
 }
 
+extension MainTabCoordinatorTests {
+    @Test("공유 링크로 들어오면 앱 홈으로 돌아가 사진을 불러온 뒤 띄우고, 알림 안내 모달과 앞 링크의 안내는 닫는다")
+    func route_receivedPhoto_presentsPhotoOverHome() async {
+        let store = makeStore {
+            $0.selectedTab = .pose
+            $0.archive.path.append(.allPhotos(.init()))
+            $0.notificationGuide.modal = .enableNotifications
+            $0.isReceivedPhotoUnavailableAlertPresented = true
+        } dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in Self.receivedPhoto }
+        }
+
+        store.send(.route(.receivedPhoto(token: "token-1")))
+        #expect(store.selectedTab == .archive)
+        #expect(store.archive.path.isEmpty)
+        #expect(store.loadingReceivedPhotoToken == "token-1")
+        await waitUntil("공유받은 사진이 뜨지 않았습니다.") { store.destination != nil }
+
+        #expect(store.receivedPhotoToken == "token-1")
+        #expect(store.loadingReceivedPhotoToken == nil)
+        #expect(store.notificationGuide.modal == nil)
+        #expect(store.isReceivedPhotoUnavailableAlertPresented == false)
+    }
+
+    @Test("더 볼 수 없는 공유 링크면 사진 화면 없이 앱 홈에서 안내한다")
+    func route_receivedPhoto_whenLinkUnavailable_showsAlert() async {
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in throw ReceivedPhotoError.linkUnavailable }
+        })
+
+        await store.send(.route(.receivedPhoto(token: "token-1"))).finish()
+
+        #expect(store.isReceivedPhotoUnavailableAlertPresented)
+        #expect(store.destination == nil)
+        #expect(store.loadingReceivedPhotoToken == nil)
+        #expect(store.toast == nil)
+    }
+
+    @Test("공유받은 사진을 불러오지 못하면 링크 안내 대신 다시 시도하라고 알린다")
+    func route_receivedPhoto_whenFetchFails_showsToast() async {
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in throw NetworkError.networkFail }
+        })
+
+        await store.send(.route(.receivedPhoto(token: "token-1"))).finish()
+
+        #expect(store.toast?.message == "사진을 불러오지 못했어요. 다시 시도해 주세요")
+        #expect(store.toast?.style == .error)
+        #expect(store.isReceivedPhotoUnavailableAlertPresented == false)
+        #expect(store.loadingReceivedPhotoToken == nil)
+    }
+
+    @Test("사진을 불러오는 사이 다른 링크로 들어오면 앞 사진은 띄우지 않는다")
+    func receivedPhotoResponse_forPreviousLink_isIgnored() {
+        let store = makeStore { $0.loadingReceivedPhotoToken = "token-2" }
+
+        store.send(.receivedPhotoResponse(token: "token-1", .success(Self.receivedPhoto)))
+
+        #expect(store.destination == nil)
+        #expect(store.loadingReceivedPhotoToken == "token-2")
+    }
+
+    @Test("공유받은 사진을 앨범 없이 저장하면 사진 화면은 그대로 두고, 그 아래 보관함에 저장한 사진과 앨범을 불러온다")
+    func receivedPhotoSaved_withoutAlbum_refreshesArchive() async throws {
+        let store = try makeReceivedPhotoStore()
+
+        store.send(.destination(.presented(.receivedPhoto(.saveButtonTapped))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.tapUploadWithoutAlbum))))))
+        await waitUntil("저장한 사진을 보관함에 불러오지 않았습니다.") { store.archive.root.photos.isEmpty == false }
+        await waitUntil("앨범을 다시 불러오지 않았습니다.") { store.archive.root.albums.isEmpty == false }
+
+        #expect(store.archive.root.photos.map(\.id) == [1])
+        #expect(store.archive.root.albums[id: 7]?.count == 1)
+        #expect(store.receivedPhotoToken == "token-1")
+        #expect(store.archive.path.isEmpty)
+        #expect(store.toast == nil)
+    }
+
+    @Test("공유받은 사진을 앨범에 저장하면 사진 화면을 닫고 그 앨범을 연다. 보관함 첫 화면에 들어온 것으로 남기지 않는다")
+    func receivedPhotoSaved_inAlbum_opensAlbum() async throws {
+        let events = LockIsolated<[String]>([])
+        let store = try makeReceivedPhotoStore(events: events)
+
+        store.send(.destination(.presented(.receivedPhoto(.saveButtonTapped))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.tapSelectAlbumAndUpload))))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.albumSelection(.onAppear)))))))
+        await waitUntil("앨범 목록을 불러오지 않았습니다.") { store.albumsToSelect?[id: 7] != nil }
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.albumSelection(.tapAlbum(7))))))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.albumSelection(.tapConfirm)))))))
+        await waitUntil("고른 앨범이 열리지 않았습니다.") { store.archive.path.isEmpty == false }
+
+        let openedAlbum = try #require(store.archive.path.last?.albumDetail?.album)
+        #expect(openedAlbum.id == 7)
+        #expect(openedAlbum.count == 1)
+        #expect(store.destination == nil)
+        #expect(store.toast?.message == "사진을 앨범에 추가했어요.")
+        #expect(store.toast?.style == .success)
+        #expect(store.isTabbarHidden)
+
+        await waitUntil("저장한 사진을 보관함에 불러오지 않았습니다.") { store.archive.root.photos.isEmpty == false }
+        await waitUntil("앨범을 다시 불러오지 않았습니다.") { store.archive.root.albums.isEmpty == false }
+        #expect(events.value.isEmpty)
+    }
+
+    @Test("공유받은 사진을 저장하는 사이 링크가 만료되면 사진 화면을 닫고 앱 홈에서 안내한다")
+    func receivedPhotoSave_whenLinkUnavailable_showsAlertOnHome() async throws {
+        let receivedPhoto = try #require(ReceivedPhotoFeature.State(token: "token-1", photo: Self.receivedPhoto))
+        let store = makeStore {
+            $0.destination = .receivedPhoto(receivedPhoto)
+        } dependencies: {
+            $0.archiveClient.saveReceivedPhoto = { _, _ in throw ReceivedPhotoError.linkUnavailable }
+        }
+
+        store.send(.destination(.presented(.receivedPhoto(.saveButtonTapped))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.tapUploadWithoutAlbum))))))
+        await waitUntil("링크 만료 안내가 뜨지 않았습니다.") { store.isReceivedPhotoUnavailableAlertPresented }
+
+        #expect(store.destination == nil)
+    }
+}
+
 
 // MARK: - Helpers
 
@@ -286,6 +412,26 @@ private extension MainTabCoordinatorTests {
                 events.withValue { $0.append(event.name.value) }
             }
             dependencies(&$0)
+        }
+    }
+
+    /// 공유받은 사진을 보고 있는 메인 탭 스토어입니다. 저장하고 나면 보관함에 사진 한 장이 생기고 7번 앨범의 장수가 한 장 늘어납니다.
+    func makeReceivedPhotoStore(events: LockIsolated<[String]> = .init([])) throws -> StoreOf<MainTabCoordinator> {
+        let isSaved = LockIsolated(false)
+        let receivedPhoto = try #require(ReceivedPhotoFeature.State(token: "token-1", photo: Self.receivedPhoto))
+        return makeStore(events: events) {
+            $0.destination = .receivedPhoto(receivedPhoto)
+        } dependencies: {
+            $0.archiveClient.saveReceivedPhoto = { _, _ in isSaved.setValue(true) }
+            $0.archiveClient.refreshPhotos = { _, _, _ in
+                let photo = PhotoEntity(id: 1, imageURL: nil, createdAt: Date(timeIntervalSince1970: 0))
+                return ArchivePhotoSnapshot(photos: isSaved.value ? [photo] : [], totalCount: 1, hasNext: false)
+            }
+            $0.archiveClient.getAlbumList = {
+                [AlbumEntity(id: 7, name: "여행", photoCount: isSaved.value ? 1 : 0, coverImageURLString: "")]
+            }
+            // 앨범을 불러올 때 즐겨찾기 앨범도 함께 부릅니다. 여기서는 보지 않으므로 실패로 바로 끝냅니다.
+            $0.archiveClient.getFavoriteAlbumInfo = { throw CancellationError() }
         }
     }
 
@@ -316,6 +462,12 @@ private extension MainTabCoordinatorTests {
         )
     }
 
+    /// 이미지로 읽을 수 있는 공유받은 사진입니다.
+    static let receivedPhoto = ReceivedPhoto(
+        imageData: UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).pngData { _ in },
+        expiresAt: nil
+    )
+
     /// 필수 약관에 모두 동의한 테스트 사용자입니다.
     static let user = User(
         id: 900_002,
@@ -325,4 +477,12 @@ private extension MainTabCoordinatorTests {
         providerType: .test,
         allRequiredTermsAgreed: true
     )
+}
+
+private extension MainTabCoordinator.State {
+    /// 공유받은 사진을 저장할 앨범 목록입니다. 목록이 떠 있지 않으면 없습니다.
+    var albumsToSelect: IdentifiedArrayOf<AlbumItem>? {
+        guard case let .receivedPhoto(receivedPhoto) = destination else { return nil }
+        return receivedPhoto.selectUploadAlbum?.albumSelection?.albums
+    }
 }

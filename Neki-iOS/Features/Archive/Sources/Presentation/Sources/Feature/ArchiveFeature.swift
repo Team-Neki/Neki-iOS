@@ -243,7 +243,7 @@ struct ArchiveFeature {
             case let .processUploadImages(entities, appGroupID):
                 state.isLoading = false
                 guard !entities.isEmpty else { return .none }
-                state.selectUploadAlbum = SelectUploadAlbumFeature.State(pendingUploadImages: entities, appGroupID: appGroupID)
+                state.selectUploadAlbum = SelectUploadAlbumFeature.State(source: .images(entities, uploadMethod: .direct), appGroupID: appGroupID)
                 return .none
                 
             case let .addPhotoFromShareExtension(appGroupID):
@@ -264,9 +264,9 @@ struct ArchiveFeature {
                     }
                 }
                 
-            case let .selectUploadAlbum(.presented(.delegate(.uploadDidSuccess(albumId)))):
+            case let .selectUploadAlbum(.presented(.delegate(.uploadDidSuccess(album)))):
                 state.selectUploadAlbum = nil
-                if let albumId = albumId, let album = state.albums.first(where: { $0.id == albumId }) {
+                if let album {
                     return .run { send in
                         await send(.delegate(.showToast(NekiToastItem("이미지를 추가했어요", style: .success))))
                         await send(.fetchPhotos)
@@ -287,7 +287,7 @@ struct ArchiveFeature {
                 return .send(.delegate(.showToast(NekiToastItem("업로드에 실패했어요", style: .error))))
                 
             case let .addPhotoFromQRScanner(image):
-                state.selectUploadAlbum = SelectUploadAlbumFeature.State(pendingUploadImages: [image], uploadMethod: .qr)
+                state.selectUploadAlbum = SelectUploadAlbumFeature.State(source: .images([image], uploadMethod: .qr))
                 return .none
                 
             case let .cleanSharedImages(appGroupID):

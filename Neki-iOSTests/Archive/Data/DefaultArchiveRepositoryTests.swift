@@ -110,6 +110,78 @@ struct DefaultArchiveRepositoryTests {
         #expect(endpoint.networkLogPolicy == .metadataOnly)
     }
 
+    @Test("공유받은 사진을 저장하면 사진 목록을 서버에서 다시 받는다")
+    func saveReceivedPhoto_refetchesPhotos() async throws {
+        let networkProvider = ArchiveNetworkProviderStub(responses: [
+            photoListResponse(ids: [1], hasNext: false, totalCount: 1),
+            emptyResponse(),
+            photoListResponse(ids: [2, 1], hasNext: false, totalCount: 2)
+        ])
+        let repository = makeRepository(networkProvider: networkProvider)
+
+        _ = try await repository.refreshPhotos(scope: .all, size: 20, sortOrder: .descending)
+        try await repository.saveReceivedPhoto(token: "token-1", folderID: nil)
+        let body = try #require(await networkProvider.requestBodies.last ?? nil)
+        let snapshot = try await repository.refreshPhotos(scope: .all, size: 20, sortOrder: .descending)
+
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+        #expect(json == ["token": "token-1"])
+        #expect(snapshot.photos.map(\.id) == [2, 1])
+    }
+
+    @Test("공유받은 사진을 앨범에 저장하면 앨범 번호를 함께 보내고, 그 앨범의 사진과 앨범 목록도 서버에서 다시 받는다")
+    func saveReceivedPhoto_withAlbum_refetchesAlbum() async throws {
+        let networkProvider = ArchiveNetworkProviderStub(responses: [
+            photoListResponse(ids: [1], hasNext: false, totalCount: 1),
+            albumListResponse(folderID: 7, photoCount: 1),
+            emptyResponse(),
+            photoListResponse(ids: [2, 1], hasNext: false, totalCount: 2),
+            albumListResponse(folderID: 7, photoCount: 2)
+        ])
+        let repository = makeRepository(networkProvider: networkProvider)
+
+        _ = try await repository.refreshPhotos(scope: .album(7), size: 20, sortOrder: .descending)
+        _ = try await repository.getAlbumList()
+        try await repository.saveReceivedPhoto(token: "token-1", folderID: 7)
+        let body = try #require(await networkProvider.requestBodies.last ?? nil)
+        let snapshot = try await repository.refreshPhotos(scope: .album(7), size: 20, sortOrder: .descending)
+        let albums = try await repository.getAlbumList()
+
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["token"] as? String == "token-1")
+        #expect(json["folderId"] as? Int == 7)
+        #expect(snapshot.photos.map(\.id) == [2, 1])
+        #expect(albums.map(\.photoCount) == [2])
+    }
+
+    @Test("공유받은 사진은 로그인 정보와 함께 POST photos/shared로 저장하고, 토큰이 든 본문은 로그에 남기지 않는다")
+    func saveReceivedPhoto_usesSaveEndpoint() {
+        let endpoint = SaveReceivedPhotoEndpoint(request: .init(token: "token-1", folderId: nil))
+
+        #expect(endpoint.path == "photos/shared")
+        #expect(endpoint.method == .post)
+        #expect(endpoint.authorizationType == .bearer)
+        #expect(endpoint.networkLogPolicy == .metadataOnly)
+    }
+
+    @Test("저장하려는 사진의 링크가 없거나 만료됐으면 더 볼 수 없는 링크로 알린다", arguments: [404, 410])
+    func saveReceivedPhoto_whenLinkIsGone_throwsLinkUnavailable(statusCode: Int) async {
+        let repository = makeRepository(networkProvider: signedInNetworkProvider(statusCode: statusCode))
+
+        await #expect(throws: ReceivedPhotoError.linkUnavailable) {
+            try await repository.saveReceivedPhoto(token: "token-1", folderID: nil)
+        }
+    }
+
+    @Test("그 밖의 저장 실패는 링크 문제로 보지 않는다", arguments: [400, 403, 500])
+    func saveReceivedPhoto_whenServerFails_throwsNetworkError(statusCode: Int) async {
+        let repository = makeRepository(networkProvider: signedInNetworkProvider(statusCode: statusCode))
+
+        await #expect(throws: NetworkError.self) {
+            try await repository.saveReceivedPhoto(token: "token-1", folderID: nil)
+        }
+    }
+
     @Test("정렬 조건이 바뀌면 해당 scope만 첫 페이지부터 다시 조회한다")
     func refreshPhotos_whenSortChanges_resetsScope() async throws {
         let networkProvider = ArchiveNetworkProviderStub(responses: [
@@ -160,6 +232,15 @@ private extension DefaultArchiveRepositoryTests {
         }
     }
 
+    /// 로그인한 상태에서 모든 요청에 `statusCode`로 답하는 서버와 통신합니다.
+    func signedInNetworkProvider(statusCode: Int) -> DefaultNetworkProvider {
+        DefaultNetworkProvider(
+            session: ScriptedURLSession { _ in statusCode },
+            credentialBroker: SignedInCredentialBrokerStub(),
+            reportCredentialFailure: { _, _ in }
+        )
+    }
+
     func photoListResponse(
         ids: [Int],
         hasNext: Bool,
@@ -190,6 +271,27 @@ private extension DefaultArchiveRepositoryTests {
                 "items": [\(items)],
                 "hasNext": \(hasNext),
                 "totalCount": \(totalCount)
+              }
+            }
+            """.utf8
+        )
+    }
+
+    func albumListResponse(folderID: Int, photoCount: Int) -> Data {
+        Data(
+            """
+            {
+              "resultCode": "D-0",
+              "message": "OK",
+              "data": {
+                "items": [
+                  {
+                    "folderId": \(folderID),
+                    "name": "여행",
+                    "latestImageUrl": null,
+                    "totalCount": \(photoCount)
+                  }
+                ]
               }
             }
             """.utf8
@@ -255,5 +357,26 @@ private actor ArchiveNetworkProviderStub: NetworkProvider {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = ServerDateCodec.dateDecodingStrategy
         return try decoder.decode(BaseResponseDTO<T>.self, from: responses.removeFirst())
+    }
+}
+
+/// 로그인 정보가 늘 유효한 것처럼 요청을 그대로 보내게 합니다.
+private struct SignedInCredentialBrokerStub: NetworkCredentialBroker {
+    let credentialGeneration = UUID()
+
+    func isCurrent(generation: UUID) async -> Bool { true }
+
+    func isUsable(generation: UUID, revision: UUID) async -> Bool { true }
+
+    func store(_ tokens: AuthTokens, matchingGeneration generation: UUID) async throws {}
+
+    func removeCredentials(matchingGeneration generation: UUID) async throws -> Bool { true }
+
+    func performAuthenticatedRequest(
+        using provider: any NetworkProvider,
+        generation: UUID,
+        operation: @Sendable (AuthTokens, UUID) async throws -> Data
+    ) async throws -> Data {
+        try await operation(AuthTokens(accessToken: "access", refreshToken: "refresh", issuedAt: Date()), UUID())
     }
 }

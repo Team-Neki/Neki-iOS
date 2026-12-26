@@ -47,6 +47,20 @@ struct AlbumSelectionFeatureTests {
             return albumCount == 1 && completedPurpose == purpose
         })
     }
+
+    @Test(
+        "사진을 옮기거나 복사할 때만 로딩을 켠다. 업로드하는 동안의 로딩은 목록을 띄운 팝업이 보여 준다",
+        arguments: zip([PhotoSelectionPurpose.move, .duplicate, .upload], [true, true, false])
+    )
+    func tapConfirm_showsLoadingExceptForUpload(purpose: PhotoSelectionPurpose, isLoading: Bool) async {
+        let store = makeStore(initialState: AlbumSelectionFeature.State(photoIDs: [1], selectionPurpose: purpose, currentAlbumId: 10))
+
+        await store.send(.tapAlbum(20))
+        await store.send(.tapConfirm)
+
+        #expect(store.state.isLoading == isLoading)
+        await store.finish()
+    }
 }
 
 

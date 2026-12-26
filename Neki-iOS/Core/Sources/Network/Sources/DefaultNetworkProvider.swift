@@ -297,7 +297,8 @@ private extension DefaultNetworkProvider {
         case 401: return .unauthorized
         // 재발급 API는 Refresh Token 만료를 403으로 반환합니다. 일반 API의 403과 구분합니다.
         case 403 where authorizationType == .reissue: return .unauthorized
-        case 404: return .failure(.notFound)
+        // 410은 있던 것이 더는 없다는 응답이라 404와 같은 오류로 넘깁니다.
+        case 404, 410: return .failure(.notFound)
         case 500..<600: return .failure(.internalServerError)
         default: return .failure(.networkFail)
         }

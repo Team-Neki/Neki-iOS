@@ -100,6 +100,19 @@ extension DefaultArchiveRepository {
         guard let shareLink = result.data?.toEntity() else { throw NetworkError.responseDecodingError }
         return shareLink
     }
+
+    func saveReceivedPhoto(token: String, folderID: Int?) async throws {
+        let endpoint = SaveReceivedPhotoEndpoint(request: .init(token: token, folderId: folderID))
+        do { let _: BaseResponseDTO<EmptyData> = try await networkProvider.request(endpoint: endpoint) }
+        catch NetworkError.notFound { throw ReceivedPhotoError.linkUnavailable }
+        catch { throw mapArchiveRequestError(error) }
+
+        markPhotoScopeDirty(.all)
+        if let folderID {
+            markPhotoScopeDirty(.album(folderID))
+            isAlbumCacheDirty = true
+        }
+    }
 }
 
 // MARK: - Read

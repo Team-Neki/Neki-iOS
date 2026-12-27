@@ -329,22 +329,7 @@ private extension DefaultNetworkProvider {
 
 private extension DefaultNetworkProvider {
     func requestLog(_ request: URLRequest, policy: NetworkLogPolicy) {
-        let urlDescription: String
-        switch policy {
-        case .standard:
-            urlDescription = request.url?.absoluteString ?? ""
-        case .metadataOnly:
-            guard let url = request.url,
-                  var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            else {
-                urlDescription = ""
-                break
-            }
-            components.query = nil
-            components.fragment = nil
-            urlDescription = components.url?.absoluteString ?? ""
-        }
-
+        let urlDescription = request.url.map(policy.loggedAddress) ?? ""
         Logger.network.debug("➡️ [REQUEST] \(request.httpMethod ?? "") \(urlDescription)")
         if let headers = request.allHTTPHeaderFields {
             Logger.network.debug("🧾 Request Headers: \(headers.description)")
@@ -356,7 +341,7 @@ private extension DefaultNetworkProvider {
             if let bodyString = String(data: body, encoding: .utf8) {
                 Logger.network.debug("📦 Request Body: \(bodyString)")
             }
-        case .metadataOnly:
+        case .metadataOnly, .metadataOnlyHidingLastPath:
             Logger.network.debug("📦 Request Body: <redacted, \(body.count) bytes>")
         }
     }
@@ -375,10 +360,9 @@ private extension DefaultNetworkProvider {
             if let responseBody = String(data: data, encoding: .utf8) {
                 Logger.network.debug("📨 Response Body: \(responseBody)")
             }
-        case .metadataOnly where data.isEmpty == false:
+        case .metadataOnly, .metadataOnlyHidingLastPath:
+            guard data.isEmpty == false else { break }
             Logger.network.debug("📨 Response Body: <redacted, \(data.count) bytes>")
-        case .metadataOnly:
-            break
         }
     }
 }

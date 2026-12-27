@@ -32,7 +32,21 @@ public enum HTTPContentType {
 
 public enum NetworkLogPolicy {
     case standard
+    /// 주소의 물음표 뒤와 본문을 남기지 않습니다.
     case metadataOnly
+    /// `metadataOnly`에 더해 주소의 마지막 칸도 가립니다. 공유 링크의 토큰처럼 주소 안에 비밀 값이 있는 요청에 씁니다.
+    case metadataOnlyHidingLastPath
+    
+    /// 로그에 남길 주소입니다.
+    func loggedAddress(of url: URL) -> String {
+        guard self != .standard else { return url.absoluteString }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "" }
+        components.query = nil
+        components.fragment = nil
+        guard let address = components.url else { return "" }
+        guard self == .metadataOnlyHidingLastPath else { return address.absoluteString }
+        return address.deletingLastPathComponent().absoluteString + "<redacted>"
+    }
 }
 
 public struct HTTPResponseConstraint: Sendable, Equatable {

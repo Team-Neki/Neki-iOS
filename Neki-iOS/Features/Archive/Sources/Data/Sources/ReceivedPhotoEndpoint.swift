@@ -17,7 +17,8 @@ struct ReceivedPhotoEndpoint: Endpoint {
     var contentType: HTTPContentType { .json }
     var body: (any Encodable)? { nil }
     var authorizationType: AuthorizationType { .none }
-    var networkLogPolicy: NetworkLogPolicy { .metadataOnly }
+    /// 주소의 토큰만 있으면 로그인 없이 사진을 볼 수 있어, 토큰을 로그에 남기지 않습니다.
+    var networkLogPolicy: NetworkLogPolicy { .metadataOnlyHidingLastPath }
     /// 만료·삭제된 링크는 본문이 JSON입니다. 함께 받아야 상태 코드로 구분할 수 있습니다.
     var responseConstraint: HTTPResponseConstraint? {
         HTTPResponseConstraint(allowedContentTypes: [.jpeg, .png, .webP, .json])

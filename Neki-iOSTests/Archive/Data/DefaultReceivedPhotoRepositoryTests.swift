@@ -40,6 +40,15 @@ struct DefaultReceivedPhotoRepositoryTests {
         #expect(photo == ReceivedPhoto(imageData: imageData, expiresAt: nil))
     }
 
+    @Test("공유 링크의 토큰은 요청 주소에만 쓰고 로그에는 남기지 않는다")
+    func fetchPhoto_doesNotLogToken() throws {
+        let endpoint = ReceivedPhotoEndpoint(token: "token-1")
+        let url = try #require(try endpoint.asURLRequest().url)
+
+        #expect(url.absoluteString.hasSuffix("media/shares/token-1"))
+        #expect(endpoint.networkLogPolicy.loggedAddress(of: url).hasSuffix("media/shares/<redacted>"))
+    }
+
     @Test("없거나 만료된 링크는 더 볼 수 없는 링크로 알린다", arguments: [404, 410])
     func fetchPhoto_whenLinkIsGone_throwsLinkUnavailable(statusCode: Int) async {
         let networkProvider = ReceivedPhotoNetworkProviderStub(statusCode: statusCode, headers: [:], data: Data())

@@ -144,6 +144,32 @@ struct AppCoordinatorTests {
         #expect(store.pendingRouteRequest == nil)
     }
 
+    @Test(
+        "필수 업데이트 안내가 떠 있으면 공유 링크를 열지 않는다. 나중에 할 수 있는 새 버전 안내는 링크를 막지 않는다",
+        arguments: [(AppCoordinator.VersionUpdateAlertType.updateNeeded, false), (.updateAvailable, true)]
+    )
+    func onOpenURL_receivedPhoto_whileVersionAlertIsPresented(
+        alert: AppCoordinator.VersionUpdateAlertType,
+        opensLink: Bool
+    ) async throws {
+        let fetchedTokens = LockIsolated<[String]>([])
+        var state = AppCoordinator.State()
+        state.route = .mainTab(MainTabCoordinator.State())
+        state.versionAlert = alert
+        let store = makeStore(initialState: state, records: LockIsolated([])) {
+            $0.receivedPhotoClient.fetchPhoto = { token in
+                fetchedTokens.withValue { $0.append(token) }
+                throw ReceivedPhotoError.linkUnavailable
+            }
+        }
+        let url = try #require(URL(string: "https://neki.suitestudy.com/app/share/photo/\(Self.receivedPhotoToken)"))
+
+        await store.send(.onOpenURL(url)).finish()
+
+        #expect(fetchedTokens.value == (opensLink ? [Self.receivedPhotoToken] : []))
+        #expect(store.versionAlert == alert)
+    }
+
     @Test("로그인이 만료되면 기다리던 화면은 비우되, 공유받은 사진은 다시 로그인한 뒤 열도록 남긴다")
     func userSessionExpired_keepsOnlyReceivedPhotoRoute() async {
         let receivedPhoto = AppRouteRequest.receivedPhoto(token: Self.receivedPhotoToken)

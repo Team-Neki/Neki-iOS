@@ -60,6 +60,8 @@ struct AppRouter {
     ) -> Effect<AppCoordinator.Action> {
         guard let request = state.pendingRouteRequest else { return .none }
         guard case .mainTab = state.route else { return .none }
+        // 필수 업데이트 안내는 닫을 수 없습니다. 앱을 새로 켰을 때처럼 안내만 보이도록 링크를 열지 않습니다.
+        guard state.versionAlert != .updateNeeded else { return .none }
         state.pendingRouteRequest = nil
         return route(to: request)
     }

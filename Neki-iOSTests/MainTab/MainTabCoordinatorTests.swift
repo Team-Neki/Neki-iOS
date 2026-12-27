@@ -352,6 +352,43 @@ extension MainTabCoordinatorTests {
         #expect(store.loadingReceivedPhotoToken == "token-2")
     }
 
+    @Test(
+        "같은 공유 링크를 연달아 열면, 앞 요청이 실패해도 알리지 않고 다시 연 링크의 사진을 띄운다",
+        arguments: [false, true]
+    )
+    func route_receivedPhoto_reopeningSameLink_ignoresEarlierFailure(isFailureQueued: Bool) async {
+        let requestCount = LockIsolated(0)
+        let (firstFailure, sendFirstFailure) = AsyncStream<Void>.makeStream()
+        let (secondPhoto, sendSecondPhoto) = AsyncStream<Void>.makeStream()
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in
+                if requestCount.withValue({ $0 += 1; return $0 }) == 1 {
+                    for await _ in firstFailure { break }
+                    throw NetworkError.networkFail
+                }
+                for await _ in secondPhoto { break }
+                return Self.receivedPhoto
+            }
+        })
+
+        let first = store.send(.route(.receivedPhoto(token: "token-1")))
+        await waitUntil("사진을 요청하지 않았습니다.") { requestCount.value == 1 }
+        if isFailureQueued {
+            // 메인 스레드를 잠깐 붙잡아, 실패가 와 있지만 아직 처리하지 못한 때를 만듭니다. 카카오톡에 다녀오느라 앱이 멈춰 있던 때와 같습니다.
+            sendFirstFailure.finish()
+            usleep(100_000)
+        }
+        store.send(.route(.receivedPhoto(token: "token-1")))
+        sendFirstFailure.finish()
+        await first.finish()
+        sendSecondPhoto.finish()
+        await waitUntil("다시 연 링크의 사진이 뜨지 않았습니다.") { store.destination != nil }
+
+        #expect(store.receivedPhotoToken == "token-1")
+        #expect(store.loadingReceivedPhotoToken == nil)
+        #expect(store.toast == nil)
+    }
+
     @Test("공유받은 사진을 앨범 없이 저장하면 사진 화면은 그대로 두고, 그 아래 보관함에 저장한 사진과 앨범을 불러온다")
     func receivedPhotoSaved_withoutAlbum_refreshesArchive() async throws {
         let store = try makeReceivedPhotoStore()
@@ -543,7 +580,7 @@ private extension MainTabCoordinatorTests {
     }
 
     /// 이미지로 읽을 수 있는 공유받은 사진입니다.
-    static let receivedPhoto = ReceivedPhoto(
+    nonisolated static let receivedPhoto = ReceivedPhoto(
         imageData: UIGraphicsImageRenderer(size: CGSize(width: 2, height: 3)).pngData { _ in },
         expiresAt: nil
     )

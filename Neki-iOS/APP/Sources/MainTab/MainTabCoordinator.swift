@@ -14,6 +14,9 @@ import UserNotifications
 
 @Reducer
 struct MainTabCoordinator {
+    private enum CancelID: Hashable {
+        case receivedPhotoRequest
+    }
     
     @ObservableState
     struct State {
@@ -459,12 +462,15 @@ private extension MainTabCoordinator {
             state.isReceivedPhotoUnavailableAlertPresented = false
             state.loadingReceivedPhotoToken = token
             return .concatenate(
+                // 같은 링크를 다시 열면 토큰으로는 앞 요청과 구분되지 않으므로, 앞 요청을 취소해 그 결과를 받지 않습니다.
+                .cancel(id: CancelID.receivedPhotoRequest),
                 .send(.notificationGuide(.shareEntryStarted)),
                 .run { send in
                     await send(.receivedPhotoResponse(token: token, Result {
                         try await receivedPhotoClient.fetchPhoto(token: token)
                     }))
                 }
+                .cancellable(id: CancelID.receivedPhotoRequest, cancelInFlight: true)
             )
         }
     }

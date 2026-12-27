@@ -306,6 +306,28 @@ extension MainTabCoordinatorTests {
         #expect(store.toast == nil)
     }
 
+    @Test(
+        "사진을 고르거나 앨범을 묻는 창이 열린 채 더 볼 수 없는 공유 링크로 들어오면, 그 창이 닫힌 뒤에 안내한다",
+        arguments: WindowOverAlert.allCases
+    )
+    func route_receivedPhoto_whenLinkUnavailable_waitsForOpenWindow(window: WindowOverAlert) async {
+        let store = makeStore(dependencies: {
+            $0.receivedPhotoClient.fetchPhoto = { _ in throw ReceivedPhotoError.linkUnavailable }
+        })
+
+        store.send(window.openAction)
+        store.send(.route(.receivedPhoto(token: "token-1")))
+        await waitUntil("링크가 만료됐다는 답을 받지 못했습니다.") { store.needsReceivedPhotoUnavailableAlert }
+        #expect(store.isReceivedPhotoUnavailableAlertPresented == false)
+
+        store.send(window.closeAction)
+        await waitUntil("창이 닫혔는데 안내가 뜨지 않았습니다.") { store.isReceivedPhotoUnavailableAlertPresented }
+
+        // 확인을 누르면 다시 안내하지 않습니다.
+        store.isReceivedPhotoUnavailableAlertPresented = false
+        #expect(store.needsReceivedPhotoUnavailableAlert == false)
+    }
+
     @Test("공유받은 사진을 불러오지 못하면 링크 안내 대신 다시 시도하라고 알린다")
     func route_receivedPhoto_whenFetchFails_showsToast() async {
         let store = makeStore(dependencies: {
@@ -386,6 +408,42 @@ extension MainTabCoordinatorTests {
         await waitUntil("링크 만료 안내가 뜨지 않았습니다.") { store.isReceivedPhotoUnavailableAlertPresented }
 
         #expect(store.destination == nil)
+    }
+}
+
+extension MainTabCoordinatorTests {
+    /// 링크 만료 안내 위에 떠서, 안내보다 먼저 닫아야 하는 창입니다.
+    enum WindowOverAlert: CaseIterable, CustomTestStringConvertible {
+        case photoPicker
+        case photoLoading
+        case uploadAlbumPopup
+
+        var openAction: MainTabCoordinator.Action {
+            switch self {
+            case .photoPicker: .setPhotosPickerPresented(true)
+            case .photoLoading: .imagePicker(.binding(.set(\.isLoading, true)))
+            case .uploadAlbumPopup: .archive(.root(.processUploadImages(
+                entities: [ImageUploadEntity(data: Data([0x01]), format: .jpeg)],
+                appGroupID: nil
+            )))
+            }
+        }
+
+        var closeAction: MainTabCoordinator.Action {
+            switch self {
+            case .photoPicker: .setPhotosPickerPresented(false)
+            case .photoLoading: .imagePicker(.imageConverted([]))
+            case .uploadAlbumPopup: .archive(.root(.selectUploadAlbum(.presented(.tapDimmedBackground))))
+            }
+        }
+
+        var testDescription: String {
+            switch self {
+            case .photoPicker: "사진 고르는 창"
+            case .photoLoading: "고른 사진을 불러오는 중"
+            case .uploadAlbumPopup: "앨범을 묻는 팝업"
+            }
+        }
     }
 }
 

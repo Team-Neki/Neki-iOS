@@ -119,6 +119,8 @@ struct ArchiveView: View {
             .presentationDetents([.height(266)])
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(20)
+            // 이 창이 떠 있을 때 메인 탭이 안내를 띄우면 이 창까지 눌리지 않게 됩니다. 입력하던 앨범을 마저 만들 수 있게 계속 눌리게 둡니다.
+            .environment(\.isEnabled, true)
         }
         .task {
             await store.send(.onAppear).finish()

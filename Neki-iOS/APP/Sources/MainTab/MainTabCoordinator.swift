@@ -39,8 +39,8 @@ struct MainTabCoordinator {
         var toast: NekiToastItem? = nil
         var isPermissionAlertPresented: Bool = false
         var isPushNotificationPermissionAlertPresented: Bool = false
-        /// 만료됐거나 삭제된 공유 링크로 들어왔다고 안내하는 중인지입니다.
-        var isReceivedPhotoUnavailableAlertPresented: Bool = false
+        /// 만료됐거나 삭제된 공유 링크로 들어와 안내해야 하는지입니다.
+        var needsReceivedPhotoUnavailableAlert: Bool = false
         /// 지금 불러오는 공유받은 사진의 토큰입니다.
         var loadingReceivedPhotoToken: String?
         var notificationGuide: NotificationGuideFeature.State
@@ -58,6 +58,19 @@ struct MainTabCoordinator {
             set {
                 $userSessionStatus.withLock { $0 = .signedIn(newValue) }
             }
+        }
+        
+        /// 만료됐거나 삭제된 공유 링크라는 안내를 지금 띄울지입니다.
+        ///
+        /// 사진을 고르거나 앨범을 묻는 창은 이 안내 위에 뜨는데, 안내가 떠 있으면 그 창까지 눌리지 않아 어느 쪽도 닫을 수 없습니다. 그래서 그 창이 닫힌 뒤에 띄웁니다.
+        var isReceivedPhotoUnavailableAlertPresented: Bool {
+            get {
+                needsReceivedPhotoUnavailableAlert
+                && !isPhotoPickerPresented
+                && !imagePicker.isLoading
+                && archive.root.selectUploadAlbum == nil
+            }
+            set { needsReceivedPhotoUnavailableAlert = newValue }
         }
         
         /// 불러오는 중이거나 보고 있는 공유받은 사진의 토큰입니다.

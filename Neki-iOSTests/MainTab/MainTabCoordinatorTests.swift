@@ -368,6 +368,28 @@ extension MainTabCoordinatorTests {
         #expect(store.toast == nil)
     }
 
+    @Test("보관함 사진을 받는 중에 공유받은 사진을 앨범 없이 저장해도, 저장한 사진까지 보관함에 보인다")
+    func receivedPhotoSaved_whileArchiveIsLoading_showsSavedPhoto() async throws {
+        let network = SlowFirstPhotoListNetwork()
+        let repository = withDependencies { $0.networkProvider = network } operation: { DefaultArchiveRepository() }
+        let receivedPhoto = try #require(ReceivedPhotoFeature.State(token: "token-1", photo: Self.receivedPhoto))
+        let store = makeStore {
+            $0.destination = .receivedPhoto(receivedPhoto)
+        } dependencies: {
+            // 저장하면 받던 목록 요청이 취소되는 것까지 보려고, 실제 저장소를 씁니다.
+            $0.archiveClient = withDependencies { $0.archiveRepository = repository } operation: { .liveValue }
+        }
+
+        store.send(.archive(.root(.onAppear)))
+        await waitUntil("보관함 사진을 요청하지 않았습니다.") { network.photoListRequestCount.value == 1 }
+        store.send(.destination(.presented(.receivedPhoto(.saveButtonTapped))))
+        store.send(.destination(.presented(.receivedPhoto(.selectUploadAlbum(.presented(.tapUploadWithoutAlbum))))))
+        await waitUntil("저장한 사진이 보관함에 보이지 않습니다.") { store.archive.root.photos.isEmpty == false }
+
+        #expect(store.archive.root.photos.map(\.id) == [2, 1])
+        #expect(store.archive.root.isFetchingPhotos == false)
+    }
+
     @Test("공유받은 사진을 앨범에 저장하면 사진 화면을 닫고 그 앨범을 연다. 보관함 첫 화면에 들어온 것으로 남기지 않는다")
     func receivedPhotoSaved_inAlbum_opensAlbum() async throws {
         let events = LockIsolated<[String]>([])
@@ -542,5 +564,33 @@ private extension MainTabCoordinator.State {
     var albumsToSelect: IdentifiedArrayOf<AlbumItem>? {
         guard case let .receivedPhoto(receivedPhoto) = destination else { return nil }
         return receivedPhoto.selectUploadAlbum?.albumSelection?.albums
+    }
+}
+
+/// 첫 사진 목록 요청에는 취소될 때까지 답하지 않고, 그다음부터는 저장한 사진까지 든 목록을 주는 서버입니다.
+private final class SlowFirstPhotoListNetwork: NetworkProvider {
+    let photoListRequestCount = LockIsolated(0)
+
+    func requestVoid(endpoint: Endpoint) async throws {}
+
+    func request(endpoint: Endpoint) async throws -> BaseResponseDTO<EmptyData> { try decode(data: "{}") }
+
+    func request<T: Decodable>(endpoint: Endpoint) async throws -> BaseResponseDTO<T> {
+        // 앨범 목록은 여기서 보지 않으므로 바로 끝냅니다.
+        guard endpoint.path == "photos" else { throw CancellationError() }
+        if photoListRequestCount.withValue({ $0 += 1; return $0 }) == 1 { try await Task.never() }
+        let items = [2, 1].map {
+            #"{"photoId": \#($0), "imageUrl": "https://example.com/\#($0).jpg", "favorite": false, "contentType": "image/jpeg", "createdAt": "2026-12-26T10:00:00"}"#
+        }
+        return try decode(data: #"{"items": [\#(items.joined(separator: ","))], "hasNext": false, "totalCount": 2}"#)
+    }
+
+    private func decode<T: Decodable>(data: String) throws -> BaseResponseDTO<T> {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = ServerDateCodec.dateDecodingStrategy
+        return try decoder.decode(
+            BaseResponseDTO<T>.self,
+            from: Data(#"{"resultCode": "D-0", "message": "OK", "data": \#(data)}"#.utf8)
+        )
     }
 }

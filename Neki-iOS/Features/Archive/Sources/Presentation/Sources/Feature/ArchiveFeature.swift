@@ -11,6 +11,9 @@ import os
 
 @Reducer
 struct ArchiveFeature {
+    private enum CancelID: Hashable {
+        case photoListRequest
+    }
     
     @ObservableState
     struct State {
@@ -209,13 +212,18 @@ struct ArchiveFeature {
                 return .send(.delegate(.showToast(NekiToastItem("앨범을 불러오지 못했어요", style: .error))))
                 
             case .fetchPhotos:
-                guard !state.isFetchingPhotos else { return .none }
+                // 받는 중이어도 앞 요청을 취소하고 새로 받습니다. 사진을 저장하거나 홈이 가려지면 앞 요청이 취소되므로, 건너뛰면 목록이 비거나 로딩이 끝나지 않습니다.
                 state.isFetchingPhotos = true
-                return .run { send in
-                    await send(.photoListResponse(Result {
-                        try await archiveClient.refreshPhotos(.all, nil, nil)
-                    }))
-                }
+                return .merge(
+                    // `cancelInFlight`만으로는 이미 돌아온 앞 요청의 실패가 새 요청의 로딩을 끌 수 있어, 여기서 바로 취소합니다.
+                    .cancel(id: CancelID.photoListRequest),
+                    .run { send in
+                        await send(.photoListResponse(Result {
+                            try await archiveClient.refreshPhotos(.all, nil, nil)
+                        }))
+                    }
+                    .cancellable(id: CancelID.photoListRequest, cancelInFlight: true)
+                )
                 
             case let .photoListResponse(.success(snapshot)):
                 state.isFetchingPhotos = false

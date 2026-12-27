@@ -30,6 +30,11 @@ struct KSTDay: Hashable, Sendable {
     var monthDayText: String {
         String(format: "%02d.%02d", month, day)
     }
+
+    /// "26.10.20"처럼 두 자리 연도까지 점으로 이은 문자열입니다.
+    var shortYearMonthDayText: String {
+        String(format: "%02d.%@", year % 100, monthDayText)
+    }
 }
 
 extension Date {

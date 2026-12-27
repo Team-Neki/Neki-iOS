@@ -14,6 +14,9 @@ import UserNotifications
 
 @Reducer
 struct MainTabCoordinator {
+    private enum CancelID: Hashable {
+        case receivedPhotoRequest
+    }
     
     @ObservableState
     struct State {
@@ -30,6 +33,8 @@ struct MainTabCoordinator {
         
         var isPhotoPickerPresented: Bool = false
         var pendingPresentation: PendingPresentation?
+        /// QR로 받은 사진입니다. QR 화면이 다 닫힌 뒤 보관함의 앨범 묻기 팝업에 넘깁니다.
+        var pendingQRImage: ImageUploadEntity?
         
         @Presents var destination: Destination.State?
         
@@ -37,6 +42,10 @@ struct MainTabCoordinator {
         var toast: NekiToastItem? = nil
         var isPermissionAlertPresented: Bool = false
         var isPushNotificationPermissionAlertPresented: Bool = false
+        /// 만료됐거나 삭제된 공유 링크로 들어와 안내해야 하는지입니다.
+        var needsReceivedPhotoUnavailableAlert: Bool = false
+        /// 지금 불러오는 공유받은 사진의 토큰입니다.
+        var loadingReceivedPhotoToken: String?
         var notificationGuide: NotificationGuideFeature.State
 
         init(notificationGuideEntry: NotificationGuideEntry = .regular) {
@@ -54,6 +63,25 @@ struct MainTabCoordinator {
             }
         }
         
+        /// 만료됐거나 삭제된 공유 링크라는 안내를 지금 띄울지입니다.
+        ///
+        /// 사진을 고르거나 앨범을 묻는 창은 이 안내 위에 뜨는데, 안내가 떠 있으면 그 창까지 눌리지 않아 어느 쪽도 닫을 수 없습니다. 그래서 그 창이 닫힌 뒤에 띄웁니다.
+        var isReceivedPhotoUnavailableAlertPresented: Bool {
+            get {
+                needsReceivedPhotoUnavailableAlert
+                && !isPhotoPickerPresented
+                && !imagePicker.isLoading
+                && archive.root.selectUploadAlbum == nil
+            }
+            set { needsReceivedPhotoUnavailableAlert = newValue }
+        }
+        
+        /// 불러오는 중이거나 보고 있는 공유받은 사진의 토큰입니다.
+        var receivedPhotoToken: String? {
+            guard case let .receivedPhoto(receivedPhoto) = destination else { return loadingReceivedPhotoToken }
+            return receivedPhoto.token
+        }
+        
         /// 지금 탭의 첫 화면이 맨 위에 있는지, QR·알림 목록처럼 탭 전체를 덮는 화면이 떠 있는지입니다.
         var firstScreenCoverage: FirstScreenCoverage {
             let isOnTop = switch selectedTab {
@@ -64,7 +92,7 @@ struct MainTabCoordinator {
             case .myPage: myPage.path.isEmpty
             }
             let isCovered = switch destination {
-            case .qrScan, .notificationList: true
+            case .qrScan, .notificationList, .receivedPhoto: true
             case .uploadSelection, .none: false
             }
             return FirstScreenCoverage(tab: selectedTab, isOnTop: isOnTop, isCovered: isCovered)
@@ -89,6 +117,7 @@ struct MainTabCoordinator {
         case onTapQRScan
         case onTapGallery
         case uploadSelectionSheetDismissed
+        case qrScanCoverDismissed
         
         // Internal Actions
         case qrScannerPresented
@@ -99,6 +128,7 @@ struct MainTabCoordinator {
         case pushNotificationListAuthorizationResponse(Result<UNAuthorizationStatus, Error>)
         case dismissPushNotificationPermissionAlert
         case openAppSettings
+        case receivedPhotoResponse(token: String, Result<ReceivedPhoto, Error>)
         case route(AppRouteRequest)
         
         case onAppear
@@ -115,6 +145,7 @@ struct MainTabCoordinator {
     @Dependency(\.qrScannerClient) private var qrScannerClient
     @Dependency(\.openURL) private var openURL
     @Dependency(\.pushNotificationClient) private var pushNotificationClient
+    @Dependency(\.receivedPhotoClient) private var receivedPhotoClient
     
     var body: some ReducerOf<Self> {
         BindingReducer()
@@ -235,6 +266,45 @@ struct MainTabCoordinator {
                     await openURL(url)
                 }
 
+            case let .receivedPhotoResponse(token, result):
+                // 불러오는 사이에 다른 링크로 들어왔으면 앞 사진은 열지 않습니다.
+                guard state.loadingReceivedPhotoToken == token else { return .none }
+                state.loadingReceivedPhotoToken = nil
+                switch result.map({ ReceivedPhotoFeature.State(token: token, photo: $0) }) {
+                case let .success(receivedPhoto?):
+                    state.destination = .receivedPhoto(receivedPhoto)
+                case .failure(ReceivedPhotoError.linkUnavailable):
+                    state.isReceivedPhotoUnavailableAlertPresented = true
+                case .success(nil), .failure:
+                    state.toast = NekiToastItem("사진을 불러오지 못했어요. 다시 시도해 주세요", style: .error)
+                }
+                return .none
+
+            case let .destination(.presented(.receivedPhoto(.delegate(.didSavePhoto(album))))):
+                // 보관함으로 돌아가면 저장한 사진이 바로 보이도록, 보관함의 사진과 앨범을 미리 새로 불러옵니다.
+                let refreshArchive = Effect<Action>.merge(
+                    .send(.archive(.root(.fetchPhotos))),
+                    .send(.archive(.root(.fetchAlbums)))
+                )
+                guard let album else { return refreshArchive }
+                state.toast = NekiToastItem("사진을 앨범에 추가했어요.", style: .success)
+                return .merge(
+                    refreshArchive,
+                    .run { @MainActor send in
+                        // 고른 앨범을 사진 화면 아래에 움직임 없이 먼저 연 다음, 사진 화면을 닫습니다.
+                        // 한꺼번에 바꾸면 화면이 내려가는 사이로 앨범이 옆에서 밀려 들어오고, 먼저 닫으면 보관함 첫 화면에 들어온 것으로 잘못 남습니다.
+                        var withoutAnimation = Transaction()
+                        withoutAnimation.disablesAnimations = true
+                        send(.archive(.root(.afterUploadNavigateToAlbumDetail(album))), transaction: withoutAnimation)
+                        send(.destination(.dismiss))
+                    }
+                )
+
+            case .destination(.presented(.receivedPhoto(.delegate(.linkUnavailable)))):
+                state.destination = nil
+                state.isReceivedPhotoUnavailableAlertPresented = true
+                return .none
+
             case let .route(request):
                 return route(state: &state, to: request)
                 
@@ -276,10 +346,19 @@ struct MainTabCoordinator {
                 guard !entities.isEmpty else { return .none }
                 return .send(.archive(.root(.processUploadImages(entities: entities, appGroupID: nil))))
                 
-            case let .destination(.presented(.qrScan(.addPhotoFromQRScanner(imageID)))):
+            case let .destination(.presented(.qrScan(.addPhotoFromQRScanner(image)))):
+                // 같은 갱신에서 팝업까지 띄우면 QR 화면이 내려가지 않고 한 번에 사라집니다.
+                // 사진은 맡아 두었다가 QR 화면이 다 닫히면 팝업에 넘깁니다. 보관함은 지금 첫 화면으로 돌려 내려가는 QR 화면 아래로 보이게 합니다.
+                state.pendingQRImage = image
                 state.destination = nil
                 state.selectedTab = .archive
-                return .send(.archive(.root(.addPhotoFromQRScanner(imageID: imageID))))
+                state.archive.path.removeAll()
+                return .none
+                
+            case .qrScanCoverDismissed:
+                guard let image = state.pendingQRImage else { return .none }
+                state.pendingQRImage = nil
+                return .send(.archive(.root(.addPhotoFromQRScanner(image: image))))
                 
             case .destination(.presented(.qrScan(.addPhotoFromGalleryButtonTapped))):
                 state.destination = nil
@@ -335,6 +414,7 @@ private extension MainTabCoordinator {
         to request: AppRouteRequest
     ) -> Effect<MainTabCoordinator.Action> {
         state.destination = nil
+        state.loadingReceivedPhotoToken = nil
 
         switch request {
         case .archive:
@@ -374,6 +454,24 @@ private extension MainTabCoordinator {
                 .send(.notificationGuide(.shareEntryStarted)),
                 .send(.archive(.root(.addPhotoFromShareExtension(appGroupID: appGroupID))))
             )
+
+        case let .receivedPhoto(token):
+            // 사진을 닫거나 더 볼 수 없는 링크면 앱 홈이 보이도록 먼저 돌려놓습니다.
+            state.selectedTab = .archive
+            state.archive.path.removeAll()
+            state.isReceivedPhotoUnavailableAlertPresented = false
+            state.loadingReceivedPhotoToken = token
+            return .concatenate(
+                // 같은 링크를 다시 열면 토큰으로는 앞 요청과 구분되지 않으므로, 앞 요청을 취소해 그 결과를 받지 않습니다.
+                .cancel(id: CancelID.receivedPhotoRequest),
+                .send(.notificationGuide(.shareEntryStarted)),
+                .run { send in
+                    await send(.receivedPhotoResponse(token: token, Result {
+                        try await receivedPhotoClient.fetchPhoto(token: token)
+                    }))
+                }
+                .cancellable(id: CancelID.receivedPhotoRequest, cancelInFlight: true)
+            )
         }
     }
 }
@@ -384,6 +482,7 @@ extension MainTabCoordinator {
         case uploadSelection
         case qrScan(QRCodeScanFeature)
         case notificationList(PushNotificationListFeature)
+        case receivedPhoto(ReceivedPhotoFeature)
     }
     enum PendingPresentation {
         case gallery

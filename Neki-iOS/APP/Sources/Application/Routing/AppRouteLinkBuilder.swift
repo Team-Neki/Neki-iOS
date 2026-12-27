@@ -60,6 +60,10 @@ struct AppRouteLinkBuilder: AppRouteLinkBuilding {
             components.queryItems = [
                 URLQueryItem(name: "appGroupID", value: appGroupID)
             ]
+
+        case let .receivedPhoto(token):
+            components.host = AppRouteLinkParser.webHost
+            components.path = "/app/share/photo/\(token)"
         }
 
         guard let url = components.url else {

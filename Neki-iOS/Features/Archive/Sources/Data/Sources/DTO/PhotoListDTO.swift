@@ -33,7 +33,8 @@ public enum PhotoListDTO {
                     memo: $0.memo ?? "",
                     width: $0.width,
                     height: $0.height,
-                    contentType: $0.contentType
+                    contentType: $0.contentType,
+                    storageKey: $0.storageKey
                 )
             }
         }
@@ -48,13 +49,15 @@ public enum PhotoListDTO {
         let createdAt: Date
         let memo: String?
         let width, height: Int?
+        /// 공유 기능이 배포되기 전의 서버는 내려주지 않을 수 있습니다. 없어도 사진 목록은 보여 줍니다.
+        let storageKey: String?
         
         enum CodingKeys: String, CodingKey {
             case photoID = "photoId"
             case imageURL = "imageUrl"
             case folderID = "folderId"
             case favorite = "favorite"
-            case contentType, createdAt, memo, width, height
+            case contentType, createdAt, memo, width, height, storageKey
         }
     }
     

@@ -19,6 +19,8 @@ enum AppRouteRequest: Equatable, Sendable {
     case myPage
     case notificationList
     case shareExtension(appGroupID: String)
+    /// 공유 웹의 "앱에서 보기"로 들어온 공유받은 사진입니다.
+    case receivedPhoto(token: String)
 }
 
 enum AppRouteLinkError: Error, Equatable {

@@ -22,6 +22,7 @@ public enum ArchiveEndpoint {
     case updateMemo(photoID: Int, request: UpdateMemoRequestDTO)
     case duplicatePhoto(request: UpdateMappingPhotoDTO.DuplicatePhotos)
     case movePhoto(request: UpdateMappingPhotoDTO.MovePhotos)
+    case issueShareLink(request: ShareLinkDTO.Request)
 }
 
 extension ArchiveEndpoint: Endpoint {
@@ -67,6 +68,8 @@ extension ArchiveEndpoint: Endpoint {
             return "folders/photos/copy"
         case .movePhoto:
             return "folders/photos/move"
+        case .issueShareLink:
+            return "media/shares"
         }
     }
     
@@ -132,6 +135,8 @@ extension ArchiveEndpoint: Endpoint {
             return .post
         case .movePhoto:
             return .patch
+        case .issueShareLink:
+            return .post
         }
     }
     
@@ -165,6 +170,18 @@ extension ArchiveEndpoint: Endpoint {
             return request
         case .movePhoto(let request):
             return request
+        case .issueShareLink(let request):
+            return request
+        }
+    }
+    
+    /// 공유 링크 발급 응답에는 로그인 없이 사진을 여는 링크가 있어, 본문을 로그에 남기지 않습니다.
+    public var networkLogPolicy: NetworkLogPolicy {
+        switch self {
+        case .issueShareLink:
+            return .metadataOnly
+        default:
+            return .standard
         }
     }
 }

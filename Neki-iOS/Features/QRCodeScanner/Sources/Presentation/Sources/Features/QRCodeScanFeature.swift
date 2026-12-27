@@ -52,11 +52,12 @@ struct QRCodeScanFeature {
         // Internal Actions
         case parseQRResult(Result<ParsedQRResult, Error>)
         case requestImageProcessing(Data)
-        case imageProcessingResult(Int?)
+        case imageProcessingResult(ImageUploadEntity?)
         
         // Delegate Actions
         case addPhotoFromGalleryButtonTapped
-        case addPhotoFromQRScanner(Int)
+        /// 줄인 사진을 넘깁니다. 서버에는 아직 올리지 않았습니다.
+        case addPhotoFromQRScanner(ImageUploadEntity)
         
         // Binding Actions
         case binding(BindingAction<State>)
@@ -141,21 +142,21 @@ struct QRCodeScanFeature {
                 // MARK: - Image Processing Logic
             case let .requestImageProcessing(imageData):
                 return .run { send in
-                    guard let processedID = try await qrScannerClient.processImage(imageData).first else { return await send(.imageProcessingResult(nil)) }
-                    await send(.imageProcessingResult(processedID))
+                    let image = try await qrScannerClient.processImage(imageData)
+                    await send(.imageProcessingResult(image))
                 } catch: { error, send in
                     Logger.domain.error("이미지 처리 실패: \(error)")
                     await send(.imageProcessingResult(nil))
                 }
                 
-            case let .imageProcessingResult(id):
+            case let .imageProcessingResult(image):
                 state.isLoading = false
-                guard let id else {
-                    Logger.presentation.error("이미지 업로드 중 실패했거나 이미지 압축 실패")
+                guard let image else {
+                    Logger.presentation.error("이미지 압축 실패")
                     // TODO: 토스트
                     return .none
                 }
-                return .send(.addPhotoFromQRScanner(id))
+                return .send(.addPhotoFromQRScanner(image))
                 
             default:
                 return .none

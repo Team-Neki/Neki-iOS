@@ -112,7 +112,6 @@ private extension QRCodeScannerClientTests {
         return withDependencies {
             $0.qrCodeScanRepository = scanRepository
             $0.qrCodeDumpRepository = dumpRepository
-            $0.imageUploadRepository = ImageUploadRepositoryStub()
         } operation: {
             QRScannerClient.makeLiveValue()
         }
@@ -210,10 +209,6 @@ private actor RecordingDumpRepository: QRCodeDumpRepository {
         return fetchCount >= expectedCount
     }
 
-}
-
-private struct ImageUploadRepositoryStub: ImageUploadRepository {
-    func upload(items: [ImageUploadEntity], mediaType: ImageMediaType) async throws -> [Int] { [] }
 }
 
 private enum TestError: Error {

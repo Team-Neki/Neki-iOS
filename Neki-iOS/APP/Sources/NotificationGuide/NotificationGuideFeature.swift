@@ -16,7 +16,7 @@ import UserNotifications
 /// - 약관 동의를 마치고 들어오면, 이벤트·혜택 알림에 동의한 경우 모달 없이 OS 알림 팝업을 띄웁니다.
 /// - 그 밖에는 앱 버전마다 한 번 상태에 맞는 모달을 띄웁니다. 자동 안내는 마지막 자동 안내로부터 하루가 지나야 다시 띄웁니다.
 /// - 지점 상세에 들어오면, 이 경로에서 안내한 지 7일이 지났을 때 상태에 맞는 모달을 띄웁니다. 허용하든 취소하든 상세는 그대로 둡니다.
-/// - 공유로 사진을 가져오는 실행에서는 모달이 앨범 선택 화면을 막지 않도록 띄우지 않습니다.
+/// - 공유로 사진을 가져오거나 공유받은 사진을 여는 실행에서는 모달이 그 화면을 막지 않도록 띄우지 않습니다.
 @Reducer
 struct NotificationGuideFeature {
     @ObservableState
@@ -30,7 +30,7 @@ struct NotificationGuideFeature {
         var isProcessing: Bool = false
         var isAwaitingSettingsReturn: Bool = false
         var consentAgreedAt: Date?
-        /// 이번 실행에서 공유로 사진 가져오기가 시작돼 업데이트 후 첫 진입 모달을 띄우지 않는지입니다.
+        /// 이번 실행에서 공유로 들어와 업데이트 후 첫 진입 모달을 띄우지 않는지입니다.
         /// 기록을 남기지 않으므로 다음 실행에서 다시 판단합니다.
         var isSuppressedByShare: Bool = false
 

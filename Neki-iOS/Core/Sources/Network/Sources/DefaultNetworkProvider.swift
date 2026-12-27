@@ -297,7 +297,8 @@ private extension DefaultNetworkProvider {
         case 401: return .unauthorized
         // 재발급 API는 Refresh Token 만료를 403으로 반환합니다. 일반 API의 403과 구분합니다.
         case 403 where authorizationType == .reissue: return .unauthorized
-        case 404: return .failure(.notFound)
+        // 410은 있던 것이 더는 없다는 응답이라 404와 같은 오류로 넘깁니다.
+        case 404, 410: return .failure(.notFound)
         case 500..<600: return .failure(.internalServerError)
         default: return .failure(.networkFail)
         }
@@ -328,22 +329,7 @@ private extension DefaultNetworkProvider {
 
 private extension DefaultNetworkProvider {
     func requestLog(_ request: URLRequest, policy: NetworkLogPolicy) {
-        let urlDescription: String
-        switch policy {
-        case .standard:
-            urlDescription = request.url?.absoluteString ?? ""
-        case .metadataOnly:
-            guard let url = request.url,
-                  var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            else {
-                urlDescription = ""
-                break
-            }
-            components.query = nil
-            components.fragment = nil
-            urlDescription = components.url?.absoluteString ?? ""
-        }
-
+        let urlDescription = request.url.map(policy.loggedAddress) ?? ""
         Logger.network.debug("➡️ [REQUEST] \(request.httpMethod ?? "") \(urlDescription)")
         if let headers = request.allHTTPHeaderFields {
             Logger.network.debug("🧾 Request Headers: \(headers.description)")
@@ -355,7 +341,7 @@ private extension DefaultNetworkProvider {
             if let bodyString = String(data: body, encoding: .utf8) {
                 Logger.network.debug("📦 Request Body: \(bodyString)")
             }
-        case .metadataOnly:
+        case .metadataOnly, .metadataOnlyHidingLastPath:
             Logger.network.debug("📦 Request Body: <redacted, \(body.count) bytes>")
         }
     }
@@ -374,10 +360,9 @@ private extension DefaultNetworkProvider {
             if let responseBody = String(data: data, encoding: .utf8) {
                 Logger.network.debug("📨 Response Body: \(responseBody)")
             }
-        case .metadataOnly where data.isEmpty == false:
+        case .metadataOnly, .metadataOnlyHidingLastPath:
+            guard data.isEmpty == false else { break }
             Logger.network.debug("📨 Response Body: <redacted, \(data.count) bytes>")
-        case .metadataOnly:
-            break
         }
     }
 }

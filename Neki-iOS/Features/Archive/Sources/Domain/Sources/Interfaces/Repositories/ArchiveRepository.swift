@@ -13,6 +13,10 @@ protocol ArchiveRepository: Sendable {
     func registerPhoto(folderID: Int?, uploads: [(mediaID: Int, memo: String?, uploadMethod: PhotoUploadMethod)], favorite: Bool?) async throws
     /// 사진을 보여 주는 공유 링크를 발급받습니다.
     func issueShareLink(storageKey: String) async throws -> PhotoShareLink
+    /// 공유받은 사진을 보관함에 저장합니다. `folderID`를 넘기면 그 앨범에도 담습니다.
+    ///
+    /// 이미 저장한 사진이면 앨범도 그대로 둔 채 성공합니다. 더 볼 수 없는 링크면 `ReceivedPhotoError.linkUnavailable`을 던집니다.
+    func saveReceivedPhoto(token: String, folderID: Int?) async throws
     
     // Read
     func refreshPhotos(scope: ArchivePhotoScope, size: Int?, sortOrder: ArchivePhotoSortOrder?) async throws -> ArchivePhotoSnapshot

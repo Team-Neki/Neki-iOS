@@ -18,7 +18,6 @@ struct NekiSheetConfiguration: Equatable {
     var bottomInset: CGFloat
     /// 시트를 가장 높이 올렸을 때(`large`) 위에 남길 여백입니다.
     var topInset: CGFloat
-    var animation: Animation
     
     init(
         detents: Set<NekiSheetDetent> = [.large, .fraction(0.305), .fraction(0.134), .hidden],
@@ -29,8 +28,7 @@ struct NekiSheetConfiguration: Equatable {
         shadowColor: Color = .black.opacity(0.1),
         shadowRadius: CGFloat = 10,
         bottomInset: CGFloat = .zero,
-        topInset: CGFloat = .zero,
-        animation: Animation = .interpolatingSpring(stiffness: 300, damping: 30)
+        topInset: CGFloat = .zero
     ) {
         self.detents = detents
         self.cornerRadius = cornerRadius
@@ -41,7 +39,16 @@ struct NekiSheetConfiguration: Equatable {
         self.shadowRadius = shadowRadius
         self.bottomInset = bottomInset
         self.topInset = topInset
-        self.animation = animation
+    }
+    
+    /// 시트가 정해진 높이로 움직일 때의 애니메이션입니다.
+    var animation: Animation { settlingAnimation(initialVelocity: .zero) }
+    
+    /// 손잡이를 놓은 뒤 손가락 속도를 이어받아 붙는 애니메이션입니다.
+    ///
+    /// - Parameter initialVelocity: 남은 거리에 대한 비율로 나타낸 초당 속도
+    func settlingAnimation(initialVelocity: Double) -> Animation {
+        .interpolatingSpring(stiffness: 300, damping: 30, initialVelocity: initialVelocity)
     }
 }
 

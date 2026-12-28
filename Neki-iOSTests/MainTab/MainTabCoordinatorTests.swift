@@ -5,6 +5,7 @@
 //  Created by J.H. Moon on 10/15/26.
 //
 
+import AVFoundation
 import ComposableArchitecture
 import Foundation
 import Testing
@@ -166,6 +167,85 @@ struct MainTabCoordinatorTests {
         // 같은 탭이면 QR이 닫힐 때 보관함 첫 화면이 화면 진입을 남깁니다. 탭이 바뀌면 새로 그려지는 첫 화면의 onAppear가 남기므로 메인 탭은 알리지 않습니다.
         // 팝업을 닫을 때는 다시 남기지 않습니다.
         #expect(events.value == expectedEvents)
+    }
+
+    @Test("보관함의 사진 추가 메뉴에서 갤러리를 고르면 메뉴를 닫고 사진 고르는 창을 띄운다")
+    func addPhotoFromGallery_presentsPhotoPicker() async {
+        let store = makeStore { $0.archive.root.isAddPhotoMenuPresented = true }
+
+        await store.send(.archive(.root(.onTapAddPhotoFromGallery))).finish()
+
+        #expect(store.archive.root.isAddPhotoMenuPresented == false)
+        #expect(store.isPhotoPickerPresented)
+        #expect(store.destination == nil)
+    }
+
+    @Test("보관함의 사진 추가 메뉴에서 QR 인식을 고르면 메뉴를 닫고 QR 화면을 띄운다")
+    func addPhotoFromQR_presentsQRScanner() async {
+        let store = makeStore {
+            $0.archive.root.isAddPhotoMenuPresented = true
+        } dependencies: {
+            $0.qrScannerClient.checkAuthorizationStatus = { .authorized }
+        }
+
+        let tap = store.send(.archive(.root(.onTapAddPhotoFromQR)))
+        await waitUntil("QR 화면이 뜨지 않았습니다.") { store.destination?.qrScan != nil }
+
+        #expect(store.archive.root.isAddPhotoMenuPresented == false)
+        #expect(store.isPhotoPickerPresented == false)
+        // 띄운 화면은 닫힐 때까지 끝나지 않는 표시 효과를 남기므로, 닫은 뒤 효과가 모두 끝나기를 기다립니다.
+        await store.send(.destination(.dismiss)).finish()
+        await tap.finish()
+    }
+
+    @Test("보관함에서 사진 추가 메뉴가 떠 있는 동안에만 탭바까지 어둡게 덮는다")
+    func addPhotoMenu_coversTabBarOnlyWhilePresented() {
+        let store = makeStore()
+        #expect(store.isAddPhotoMenuCoveringTabBar == false)
+
+        store.send(.archive(.root(.onTapAddPhoto)))
+        #expect(store.isAddPhotoMenuCoveringTabBar)
+
+        store.send(.archive(.root(.dismissAddPhotoMenu)))
+        #expect(store.isAddPhotoMenuCoveringTabBar == false)
+    }
+
+    @Test("사진 추가 메뉴를 띄운 채 링크나 알림으로 다른 화면에 옮겨 가면 메뉴를 닫는다")
+    func route_dismissesAddPhotoMenu() async {
+        let store = makeStore { $0.archive.root.isAddPhotoMenuPresented = true }
+
+        await store.send(.route(.map)).finish()
+
+        #expect(store.selectedTab == .map)
+        #expect(store.archive.root.isAddPhotoMenuPresented == false)
+    }
+
+    @Test("QR 화면에서 갤러리에서 추가를 누르면 QR 화면을 닫고 사진 고르는 창을 띄운다")
+    func qrScanAddFromGallery_presentsPhotoPicker() async {
+        let store = makeStore { $0.destination = .qrScan(QRCodeScanFeature.State(user: Self.user)) }
+
+        await store.send(.destination(.presented(.qrScan(.addPhotoFromGalleryButtonTapped)))).finish()
+
+        #expect(store.destination == nil)
+        #expect(store.isPhotoPickerPresented)
+    }
+
+    @Test("콜라보 탭에서 알림 종을 누르면 알림이 켜져 있을 때 알림 목록을 띄운다")
+    func collaborationNotificationButton_presentsNotificationList() async {
+        let store = makeStore {
+            $0.selectedTab = .collaboration
+        } dependencies: {
+            $0.pushNotificationClient.checkAuthorizationStatus = { .authorized }
+            $0.pushNotificationClient.synchronizeDeviceToken = { .authorized }
+        }
+
+        let tap = store.send(.collaboration(.root(.notificationButtonTapped)))
+        await waitUntil("알림 목록이 뜨지 않았습니다.") { store.destination?.notificationList != nil }
+
+        #expect(store.isTabbarHidden == false)
+        // 띄운 화면은 닫힐 때까지 끝나지 않는 표시 효과를 남기므로, 닫은 뒤 효과가 모두 끝나기를 기다립니다.
+        await store.send(.destination(.dismiss)).finish()
+        await tap.finish()
     }
 
     @Test("첫 화면이 다른 화면에 가려진 채 메인 탭이 나타나면 알림 안내를 판단하지 않는다")

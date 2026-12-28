@@ -26,13 +26,13 @@ struct MainTabCoordinator {
         // 하위 코디네이터들의 State를 보유
         var pose = PoseCoordinator.State()
         var archive = ArchiveCoordinator.State()
+        var collaboration = CollaborationCoordinator.State()
         var map = MapCoordinator.State()
         var myPage = MyPageCoordinator.State()
         
         var imagePicker = ImagePickerFeature.State(mediaType: .photoBooth, autoUpload: false)
         
         var isPhotoPickerPresented: Bool = false
-        var pendingPresentation: PendingPresentation?
         /// QR로 받은 사진입니다. QR 화면이 다 닫힌 뒤 보관함의 앨범 묻기 팝업에 넘깁니다.
         var pendingQRImage: ImageUploadEntity?
         
@@ -87,15 +87,20 @@ struct MainTabCoordinator {
             let isOnTop = switch selectedTab {
             case .archive: archive.path.isEmpty
             case .pose: pose.path.isEmpty
-            case .add: false
+            case .collaboration: collaboration.path.isEmpty
             case .map: map.path.isEmpty
             case .myPage: myPage.path.isEmpty
             }
             let isCovered = switch destination {
             case .qrScan, .notificationList, .receivedPhoto: true
-            case .uploadSelection, .none: false
+            case .none: false
             }
             return FirstScreenCoverage(tab: selectedTab, isOnTop: isOnTop, isCovered: isCovered)
+        }
+        
+        /// 보관함 첫 화면의 사진 추가 메뉴가 떠 있어 탭바까지 어둡게 덮어야 하는지입니다.
+        var isAddPhotoMenuCoveringTabBar: Bool {
+            selectedTab == .archive && archive.root.isAddPhotoMenuPresented
         }
     }
     
@@ -106,6 +111,7 @@ struct MainTabCoordinator {
         // Child Actions
         case pose(PoseCoordinator.Action)
         case archive(ArchiveCoordinator.Action)
+        case collaboration(CollaborationCoordinator.Action)
         case map(MapCoordinator.Action)
         case myPage(MyPageCoordinator.Action)
         case imagePicker(ImagePickerFeature.Action)
@@ -113,10 +119,7 @@ struct MainTabCoordinator {
         case notificationGuide(NotificationGuideFeature.Action)
         
         // View Actions
-        case onTapAddButton
         case onTapQRScan
-        case onTapGallery
-        case uploadSelectionSheetDismissed
         case qrScanCoverDismissed
         
         // Internal Actions
@@ -152,6 +155,7 @@ struct MainTabCoordinator {
         
         Scope(state: \.archive, action: \.archive) { ArchiveCoordinator() }
         Scope(state: \.pose, action: \.pose) { PoseCoordinator() }
+        Scope(state: \.collaboration, action: \.collaboration) { CollaborationCoordinator() }
         Scope(state: \.map, action: \.map) { MapCoordinator() }
         Scope(state: \.myPage, action: \.myPage) { MyPageCoordinator() }
         Scope(state: \.imagePicker, action: \.imagePicker) { ImagePickerFeature() }
@@ -172,23 +176,6 @@ struct MainTabCoordinator {
                 // 지도 탭으로 돌아오면 첫 지도 화면으로 되돌리도록 지도에 알립니다. 초기화는 지도가 맡습니다.
                 guard tab == .map else { return .none }
                 return .send(.map(.root(.didEnterTab)))
-                
-            case .onTapAddButton:
-                state.destination = .uploadSelection
-                return .none
-                
-            case .onTapGallery:
-                guard state.destination != nil else { return .none }
-                state.pendingPresentation = .gallery
-                state.destination = nil
-                return .none
-                
-            case .uploadSelectionSheetDismissed:
-                guard let pendingPresentation = state.pendingPresentation else { return .none }
-                state.pendingPresentation = nil
-                switch pendingPresentation {
-                case .gallery: return .send(.setPhotosPickerPresented(true))
-                }
                 
             case let .setPhotosPickerPresented(isPresented):
                 state.isPhotoPickerPresented = isPresented
@@ -311,9 +298,13 @@ struct MainTabCoordinator {
             case .archive(.delegate(.requestQRScan)), .pose(.delegate(.requestQRScan)):
                 state.destination = nil
                 return .send(.onTapQRScan)
+                
+            case .archive(.delegate(.requestGallery)):
+                return .send(.setPhotosPickerPresented(true))
 
             case .archive(.delegate(.requestNotificationList)),
                  .pose(.delegate(.requestNotificationList)),
+                 .collaboration(.delegate(.requestNotificationList)),
                  .myPage(.delegate(.requestNotificationList)):
                 return .send(.requestNotificationList)
                 
@@ -363,7 +354,6 @@ struct MainTabCoordinator {
             case .destination(.presented(.qrScan(.addPhotoFromGalleryButtonTapped))):
                 state.destination = nil
                 return .run { send in
-                    await send(.onTapGallery)
                     await send(.setPhotosPickerPresented(true))
                 }
                 
@@ -391,7 +381,7 @@ struct MainTabCoordinator {
             case .archive: return .send(.archive(.root(.fullScreenCoverDismissed)))
             case .pose: return .send(.pose(.root(.fullScreenCoverDismissed)))
             case .map: return .send(.map(.root(.fullScreenCoverDismissed)))
-            case .add, .myPage: return .none
+            case .collaboration, .myPage: return .none
             }
         }
         
@@ -399,7 +389,7 @@ struct MainTabCoordinator {
             switch state.selectedTab {
             case .archive: state.isTabbarHidden = !state.archive.path.isEmpty
             case .pose: state.isTabbarHidden = !state.pose.path.isEmpty
-            case .add: return .none
+            case .collaboration: state.isTabbarHidden = !state.collaboration.path.isEmpty
             case .map: state.isTabbarHidden = state.map.hidesTabBar
             case .myPage: state.isTabbarHidden = !state.myPage.path.isEmpty
             }
@@ -415,6 +405,8 @@ private extension MainTabCoordinator {
     ) -> Effect<MainTabCoordinator.Action> {
         state.destination = nil
         state.loadingReceivedPhotoToken = nil
+        // 사진 추가 메뉴를 띄운 채 다른 화면으로 옮겨 가면 어두운 배경이 남으므로 메뉴를 닫습니다.
+        state.archive.root.isAddPhotoMenuPresented = false
 
         switch request {
         case .archive:
@@ -479,13 +471,9 @@ private extension MainTabCoordinator {
 extension MainTabCoordinator {
     @Reducer
     enum Destination {
-        case uploadSelection
         case qrScan(QRCodeScanFeature)
         case notificationList(PushNotificationListFeature)
         case receivedPhoto(ReceivedPhotoFeature)
-    }
-    enum PendingPresentation {
-        case gallery
     }
     /// 탭 첫 화면을 덮었던 화면이 닫혀 그 첫 화면이 다시 보이는지 판단하려고 액션 전후로 비교하는 값입니다.
     struct FirstScreenCoverage: Equatable {

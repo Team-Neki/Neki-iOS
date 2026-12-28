@@ -12,7 +12,8 @@ import Kingfisher
 struct ArchiveView: View {
     
     @State var addAlbumSheetPresented: Bool = false
-    @State var showScrollToTopButton: Bool = false
+    /// 목록이 맨 위에 있어 사진 추가 버튼을 "사진 추가" 글자까지 펼쳐 보일지입니다.
+    @State private var isAddPhotoButtonExpanded: Bool = true
     @State private var maximumDisplayHeight: CGFloat = .infinity
     
     @Bindable var store: StoreOf<ArchiveFeature>
@@ -26,49 +27,29 @@ struct ArchiveView: View {
                 header(isTooltipPresented: $showTooltip)
                     .zIndex(9)
                 
-                ScrollViewReader { proxy in
-                    ZStack(alignment: .bottomTrailing) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Color.clear
-                                    .frame(height: 0)
-                                    .id("SCROLL_TO_TOP")
-                                
-                                albumSection
-                                    .padding(.bottom, 28)
-                                
-                                recentPhotoSection
-                            }
-                            .background(
-                                GeometryReader { geo in
-                                    Color.clear
-                                        .preference(
-                                            key: ScrollOffsetKey.self,
-                                            value: geo.frame(in: .named("ARCHIVE_SCROLL")).minY
-                                        )
-                                }
-                            )
-                        }
-                        .scrollIndicators(.never)
-                        .coordinateSpace(name: "ARCHIVE_SCROLL")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        albumSection
+                            .padding(.bottom, 28)
                         
-                        if showScrollToTopButton {
-                            Button {
-                                withAnimation {
-                                    proxy.scrollTo("SCROLL_TO_TOP", anchor: .top)
-                                }
-                            } label: {
-                                Image(.btnFloatingArchive)
-                            }
-                            .padding()
-                            .padding(.bottom, 52)
+                        recentPhotoSection
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .preference(
+                                    key: ScrollOffsetKey.self,
+                                    value: geo.frame(in: .named("ARCHIVE_SCROLL")).minY
+                                )
                         }
-                    }
-                    .onPreferenceChange(ScrollOffsetKey.self) { value in
-                        let shouldShowButton = value < -20
-                        guard showScrollToTopButton != shouldShowButton else { return }
-                        withAnimation { showScrollToTopButton = shouldShowButton }
-                    }
+                    )
+                }
+                .scrollIndicators(.never)
+                .coordinateSpace(name: "ARCHIVE_SCROLL")
+                .onPreferenceChange(ScrollOffsetKey.self) { value in
+                    let shouldExpand = value >= -20
+                    guard isAddPhotoButtonExpanded != shouldExpand else { return }
+                    withAnimation(ArchiveAddPhotoButton.animation) { isAddPhotoButtonExpanded = shouldExpand }
                 }
             }
             
@@ -80,6 +61,9 @@ struct ArchiveView: View {
                         showTooltip = false
                     }
             }
+            
+            // 툴팁이 떠 있어도 사진 추가 버튼은 한 번에 눌리도록, 툴팁을 닫는 층보다 위에 둡니다.
+            addPhotoLayer
             
         }
         .nekiLoading(
@@ -169,6 +153,30 @@ private extension ArchiveView {
         }
         .frame(height: 54)
         .padding(.horizontal, 20)
+    }
+    
+    /// 사진 추가 버튼과, 버튼을 눌렀을 때 뜨는 메뉴·어두운 배경입니다.
+    var addPhotoLayer: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if store.isAddPhotoMenuPresented {
+                ArchiveAddPhotoDim {
+                    store.send(.dismissAddPhotoMenu, animation: ArchiveAddPhotoButton.animation)
+                }
+            }
+            
+            ArchiveAddPhotoButton(
+                isExpanded: isAddPhotoButtonExpanded,
+                isMenuPresented: store.isAddPhotoMenuPresented,
+                onTap: { store.send(.onTapAddPhoto, animation: ArchiveAddPhotoButton.animation) },
+                onTapQRScan: { store.send(.onTapAddPhotoFromQR, animation: ArchiveAddPhotoButton.animation) },
+                onTapGallery: { store.send(.onTapAddPhotoFromGallery, animation: ArchiveAddPhotoButton.animation) }
+            )
+            // 시안에서 글자를 펼친 버튼은 오른쪽 18pt, 원은 20pt 떨어져 있습니다.
+            .padding(.trailing, isAddPhotoButtonExpanded && !store.isAddPhotoMenuPresented ? 18 : 20)
+            // 화면 아래 52pt는 탭바가 덮으므로, 탭바 위로 16pt 띄웁니다.
+            .padding(.bottom, 68)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
     
     var albumSection: some View {

@@ -35,6 +35,17 @@ struct KSTDay: Hashable, Sendable {
     var shortYearMonthDayText: String {
         String(format: "%02d.%@", year % 100, monthDayText)
     }
+
+    /// "토"처럼 한 글자로 줄인 요일입니다. 없는 날짜면 빈 문자열입니다.
+    var weekdayText: String {
+        guard let date = Self.calendar.date(from: dateComponents) else { return "" }
+        return Self.weekdayTexts[Self.calendar.component(.weekday, from: date) - 1]
+    }
+
+    /// 이 날짜에서 `other`까지 남은 날 수입니다. 같은 날이면 0이고, `other`가 지난 날이면 음수입니다.
+    func days(until other: KSTDay) -> Int {
+        Self.calendar.dateComponents([.day], from: dateComponents, to: other.dateComponents).day ?? .zero
+    }
 }
 
 extension Date {
@@ -50,4 +61,11 @@ private extension KSTDay {
         calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
         return calendar
     }()
+
+    /// 일요일부터 차례로 적은 요일입니다. 달력의 요일 번호(일요일 = 1) 순서와 같습니다.
+    static let weekdayTexts: [String] = ["일", "월", "화", "수", "목", "금", "토"]
+
+    var dateComponents: DateComponents {
+        DateComponents(year: year, month: month, day: day)
+    }
 }

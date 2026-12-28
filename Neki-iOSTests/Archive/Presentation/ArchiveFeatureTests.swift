@@ -49,6 +49,60 @@ struct ArchiveFeatureTests {
         #expect(uploadMethod == .direct)
     }
 
+    @Test("사진 추가 버튼을 누를 때마다 메뉴를 열고 닫고, 어두운 배경을 누르면 닫는다")
+    func addPhotoMenu_togglesAndDismisses() {
+        let store = Store(initialState: ArchiveFeature.State()) { ArchiveFeature() }
+        #expect(store.isAddPhotoMenuPresented == false)
+
+        store.send(.onTapAddPhoto)
+        #expect(store.isAddPhotoMenuPresented)
+
+        store.send(.onTapAddPhoto)
+        #expect(store.isAddPhotoMenuPresented == false)
+
+        store.send(.onTapAddPhoto)
+        store.send(.dismissAddPhotoMenu)
+        #expect(store.isAddPhotoMenuPresented == false)
+    }
+
+    @Test("툴팁이 떠 있을 때 사진 추가 버튼을 누르면, 툴팁을 닫고 메뉴를 바로 연다")
+    func onTapAddPhoto_whileTooltipIsShown_dismissesTooltipAndOpensMenu() {
+        let store = Store(initialState: ArchiveFeature.State()) { ArchiveFeature() }
+        // 저장된 값이라 다른 테스트가 먼저 닫았을 수 있어, 툴팁이 떠 있는 상태를 직접 만듭니다.
+        store.$showTooltip.withLock { $0 = true }
+
+        store.send(.onTapAddPhoto)
+
+        #expect(store.showTooltip == false)
+        #expect(store.isAddPhotoMenuPresented)
+    }
+
+    @Test("사진 추가 메뉴에서 고르면 메뉴를 닫고, 고른 방법을 위 화면에 요청한다")
+    func addPhotoMenuSelection_dismissesMenuAndRequests() async {
+        let requests = LockIsolated<[String]>([])
+        let store = Store(initialState: ArchiveCoordinator.State()) {
+            ArchiveCoordinator()
+            Reduce { _, action in
+                switch action {
+                case .delegate(.requestQRScan): requests.withValue { $0.append("qr") }
+                case .delegate(.requestGallery): requests.withValue { $0.append("gallery") }
+                default: break
+                }
+                return .none
+            }
+        }
+
+        store.send(.root(.onTapAddPhoto))
+        await store.send(.root(.onTapAddPhotoFromQR)).finish()
+        #expect(store.root.isAddPhotoMenuPresented == false)
+
+        store.send(.root(.onTapAddPhoto))
+        await store.send(.root(.onTapAddPhotoFromGallery)).finish()
+        #expect(store.root.isAddPhotoMenuPresented == false)
+
+        #expect(requests.value == ["qr", "gallery"])
+    }
+
     @Test("앨범 목록에서 새로 만들어 홈 목록에 아직 없는 앨범에 올려도, 올린 뒤 그 앨범을 연다")
     func uploadToAlbumMissingFromHome_opensAlbum() async throws {
         let store = Store(initialState: ArchiveCoordinator.State()) {

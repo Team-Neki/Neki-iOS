@@ -36,6 +36,8 @@ struct ArchiveFeature {
         
         var imagePicker = ImagePickerFeature.State(maxCount: 10, mediaType: .photoBooth, autoUpload: false)
         var isLoading: Bool = false
+        /// 사진 추가 버튼을 눌러 "QR 인식 / 갤러리에서 추가" 메뉴가 떠 있는지입니다. 떠 있는 동안 화면과 탭바를 어둡게 덮습니다.
+        var isAddPhotoMenuPresented: Bool = false
         var isFetchingPhotos: Bool = false
         var hasNextPhotos: Bool = true
         
@@ -59,6 +61,12 @@ struct ArchiveFeature {
         case onTapConfirmAddAlbum
         case addFolderResponse(Result<Int, Error>)
         case onTapQRScan
+        /// 사진 추가 버튼입니다. 누를 때마다 메뉴를 열고 닫습니다.
+        case onTapAddPhoto
+        case onTapAddPhotoFromQR
+        case onTapAddPhotoFromGallery
+        /// 메뉴 바깥의 어두운 배경을 눌렀을 때 메뉴를 닫습니다. 탭바 쪽 배경은 메인 탭이 보냅니다.
+        case dismissAddPhotoMenu
         case notificationButtonTapped
         case fetchAlbums
         case fetchPhotos
@@ -87,6 +95,7 @@ struct ArchiveFeature {
         enum DelegateAction {
             case showToast(NekiToastItem)
             case requestQRScan
+            case requestGallery
             case requestNotificationList
         }
     }
@@ -167,6 +176,24 @@ struct ArchiveFeature {
                 return .send(.delegate(.showToast(NekiToastItem("앨범을 만들지 못했어요", style: .error))))
                 
             case .onTapQRScan: return .send(.delegate(.requestQRScan))
+                
+            case .onTapAddPhoto:
+                // 버튼이 툴팁을 닫는 층보다 위에 있어, 떠 있던 툴팁은 여기서 함께 닫습니다.
+                state.$showTooltip.withLock { $0 = false }
+                state.isAddPhotoMenuPresented.toggle()
+                return .none
+                
+            case .onTapAddPhotoFromQR:
+                state.isAddPhotoMenuPresented = false
+                return .send(.delegate(.requestQRScan))
+                
+            case .onTapAddPhotoFromGallery:
+                state.isAddPhotoMenuPresented = false
+                return .send(.delegate(.requestGallery))
+                
+            case .dismissAddPhotoMenu:
+                state.isAddPhotoMenuPresented = false
+                return .none
 
             case .notificationButtonTapped:
                 return .send(.delegate(.requestNotificationList))

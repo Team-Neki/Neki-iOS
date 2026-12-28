@@ -65,6 +65,18 @@ struct ArchiveFeatureTests {
         #expect(store.isAddPhotoMenuPresented == false)
     }
 
+    @Test("툴팁이 떠 있을 때 사진 추가 버튼을 누르면, 툴팁을 닫고 메뉴를 바로 연다")
+    func onTapAddPhoto_whileTooltipIsShown_dismissesTooltipAndOpensMenu() {
+        let store = Store(initialState: ArchiveFeature.State()) { ArchiveFeature() }
+        // 저장된 값이라 다른 테스트가 먼저 닫았을 수 있어, 툴팁이 떠 있는 상태를 직접 만듭니다.
+        store.$showTooltip.withLock { $0 = true }
+
+        store.send(.onTapAddPhoto)
+
+        #expect(store.showTooltip == false)
+        #expect(store.isAddPhotoMenuPresented)
+    }
+
     @Test("사진 추가 메뉴에서 고르면 메뉴를 닫고, 고른 방법을 위 화면에 요청한다")
     func addPhotoMenuSelection_dismissesMenuAndRequests() async {
         let requests = LockIsolated<[String]>([])

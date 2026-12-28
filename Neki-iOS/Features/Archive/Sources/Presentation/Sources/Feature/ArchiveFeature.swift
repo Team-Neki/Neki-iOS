@@ -178,6 +178,8 @@ struct ArchiveFeature {
             case .onTapQRScan: return .send(.delegate(.requestQRScan))
                 
             case .onTapAddPhoto:
+                // 버튼이 툴팁을 닫는 층보다 위에 있어, 떠 있던 툴팁은 여기서 함께 닫습니다.
+                state.$showTooltip.withLock { $0 = false }
                 state.isAddPhotoMenuPresented.toggle()
                 return .none
                 

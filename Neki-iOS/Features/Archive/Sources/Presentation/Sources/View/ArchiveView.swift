@@ -53,8 +53,6 @@ struct ArchiveView: View {
                 }
             }
             
-            addPhotoLayer
-            
             // 툴팁이 보여져 있을 경우 화면 어디든 누르면 사라지게
             if showTooltip {
                 Color.clear
@@ -63,6 +61,9 @@ struct ArchiveView: View {
                         showTooltip = false
                     }
             }
+            
+            // 툴팁이 떠 있어도 사진 추가 버튼은 한 번에 눌리도록, 툴팁을 닫는 층보다 위에 둡니다.
+            addPhotoLayer
             
         }
         .nekiLoading(

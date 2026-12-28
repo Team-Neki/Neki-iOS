@@ -61,7 +61,7 @@ private extension DefaultCollaborationRepository {
     func entities(from dtos: [CollaborationDTO]) -> [Collaboration] {
         dtos.compactMap { dto in
             guard let collaboration = dto.toEntity() else {
-                Logger.data.error("Skipped collaboration \(dto.id) with unknown status: \(dto.status)")
+                Logger.data.error("Skipped collaboration \(dto.id) with unknown status: \(dto.status, privacy: .public)")
                 return nil
             }
             return collaboration

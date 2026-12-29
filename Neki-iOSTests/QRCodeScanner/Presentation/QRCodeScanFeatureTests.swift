@@ -56,12 +56,77 @@ struct QRCodeScanFeatureTests {
         #expect(passedImageIDs.value == [processedImage.id])
         #expect(store.isLoading == false)
     }
+
+    @Test("웹뷰 다운로드가 실패하면 스캔한 주소와 함께 알린다")
+    func webViewDownloadFailed_reportsScannedURL() async {
+        let reports = await reportedFailures(afterWebViewError: QRParseError.parsingFailed)
+
+        #expect(reports.map(\.urlString) == [Self.qrCodeString])
+        #expect(reports.map(\.reason) == [.webViewDownloadFailed])
+    }
+
+    @Test("고장이 아닌 웹뷰 오류는 알리지 않는다", arguments: [
+        NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet),
+        NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled),
+        NSError(domain: "WebKitErrorDomain", code: 102)
+    ])
+    func webViewInterrupted_doesNotReport(error: NSError) async {
+        let reports = await reportedFailures(afterWebViewError: error)
+
+        #expect(reports.isEmpty)
+    }
+
+    @Test("받은 사진을 처리하지 못하면 알린다")
+    func imageProcessingFailed_reports() async {
+        let reports = LockIsolated<[ReportedFailure]>([])
+        let store = Store(initialState: QRCodeScanFeature.State(user: .dummy)) {
+            QRCodeScanFeature()
+        } withDependencies: {
+            $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
+            $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
+            $0.qrScannerClient.reportFailure = { urlString, reason, _ in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason)) }
+            }
+        }
+
+        await store.send(.codeScanned(Self.qrCodeString)).finish()
+
+        #expect(reports.value == [ReportedFailure(urlString: Self.qrCodeString, reason: .imageProcessingFailed)])
+        #expect(store.isLoading == false)
+    }
 }
 
 
 // MARK: - Helpers
 
 private extension QRCodeScanFeatureTests {
+    struct ReportedFailure: Equatable {
+        let urlString: String
+        let reason: QRParsingFailure.Reason
+    }
+
+    static let qrCodeString = "https://photoism.example/qr"
+
+    /// QR을 읽고 웹뷰를 연 뒤 오류가 났을 때 알린 실패입니다.
+    func reportedFailures(afterWebViewError error: any Error) async -> [ReportedFailure] {
+        let reports = LockIsolated<[ReportedFailure]>([])
+        let store = Store(initialState: QRCodeScanFeature.State(user: .dummy)) {
+            QRCodeScanFeature()
+        } withDependencies: {
+            $0.qrScannerClient.parse = { urlString, _ in
+                throw QRParseError.fallbackToWebView(try #require(URL(string: urlString)))
+            }
+            $0.qrScannerClient.reportFailure = { urlString, reason, _ in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason)) }
+            }
+        }
+
+        await store.send(.codeScanned(Self.qrCodeString)).finish()
+        await store.send(.openWebViewButtonTapped).finish()
+        await store.send(.webViewImageDownloadResult(.failure(error))).finish()
+        return reports.value
+    }
+
     /// QR로 내려받은 원본 사진입니다.
     static let originalImage = Data([0xFF, 0xD8, 0xFF, 0xD9])
 }

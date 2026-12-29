@@ -5,7 +5,7 @@
 //  Created by SwainYun on 10/28/26.
 //
 
-import Dependencies
+import ComposableArchitecture
 import Foundation
 import Testing
 @testable import Neki_iOS
@@ -13,9 +13,13 @@ import Testing
 struct QRCodeScannerClientTests {
     @Test("미지원 브랜드는 실패를 즉시 반환하고 dump를 background에서 시작한다")
     func parseUnsupportedBrand_returnsBeforeBackgroundDumpCompletes() async throws {
-        let scanRepository = UnsupportedScanRepository()
+        let reportRepository = RecordingReportRepository()
         let dumpRepository = RecordingDumpRepository()
-        let client = makeClient(scanRepository: scanRepository, dumpRepository: dumpRepository)
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository
+        )
 
         do {
             _ = try await client.parse("https://unsupported.example.com/qr", .dummy)
@@ -28,16 +32,15 @@ struct QRCodeScannerClientTests {
         }
 
         #expect(await dumpRepository.waitForUploadCount(1))
-        #expect(await scanRepository.waitForNotification())
+        #expect(await reportRepository.waitForReportCount(1))
         #expect(await dumpRepository.uploadCount == 1)
-        #expect(await scanRepository.notificationCount == 1)
+        #expect(await reportRepository.reports.map(\.reason) == [.unsupportedBrand])
     }
 
     @Test("같은 URL은 순차·동시 호출에서 세션당 한 번만 dump한다")
     func parseUnsupportedBrand_deduplicatesSameURL() async {
-        let scanRepository = UnsupportedScanRepository()
         let dumpRepository = RecordingDumpRepository()
-        let client = makeClient(scanRepository: scanRepository, dumpRepository: dumpRepository)
+        let client = makeClient(scanRepository: FailingScanRepository(), dumpRepository: dumpRepository)
         let url = "https://unsupported.example.com/qr"
         let sentinelURL = "https://unsupported.example.com/sentinel"
 
@@ -54,7 +57,7 @@ struct QRCodeScannerClientTests {
     @Test("서로 다른 URL의 dump도 한 번에 하나만 실행한다")
     func parseUnsupportedBrand_serializesDifferentURLs() async {
         let dumpRepository = RecordingDumpRepository(operationDelay: .milliseconds(50))
-        let client = makeClient(scanRepository: UnsupportedScanRepository(), dumpRepository: dumpRepository)
+        let client = makeClient(scanRepository: FailingScanRepository(), dumpRepository: dumpRepository)
 
         async let first: Void = ignoreError {
             _ = try await client.parse("https://unsupported.example.com/first", .dummy)
@@ -85,7 +88,7 @@ struct QRCodeScannerClientTests {
     @Test("실패한 dump URL은 예약을 해제해 재스캔할 수 있다")
     func parseUnsupportedBrand_releasesFailedDumpReservation() async {
         let dumpRepository = RecordingDumpRepository(preparationFailureCount: 1)
-        let client = makeClient(scanRepository: UnsupportedScanRepository(), dumpRepository: dumpRepository)
+        let client = makeClient(scanRepository: FailingScanRepository(), dumpRepository: dumpRepository)
         let url = "https://unsupported.example.com/retry"
 
         await ignoreError { _ = try await client.parse(url, .dummy) }
@@ -94,7 +97,7 @@ struct QRCodeScannerClientTests {
         for _ in 0..<100 {
             guard await dumpRepository.fetchCount < 2 else { break }
             await ignoreError { _ = try await client.parse(url, .dummy) }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
 
         #expect(await dumpRepository.waitForUploadCount(1))
@@ -102,16 +105,114 @@ struct QRCodeScannerClientTests {
         #expect(await dumpRepository.uploadCount == 1)
     }
 
+    @Test("지원 브랜드의 고장은 주소가 달라도 브랜드와 원인마다 한 번만 알린다")
+    func parseSupportedBrandFailure_reportsOncePerBrandAndReason() async {
+        let reportRepository = RecordingReportRepository()
+        let scanRepository = FailingScanRepository { url in
+            let reason: QRParsingFailure.Reason = url.lastPathComponent == "missing" ? .httpStatus(404) : .unexpectedStructure
+            return QRParsingFailure(brand: .harufilm, reason: reason, guidance: .imageDownloadFailed)
+        }
+        let client = makeClient(
+            scanRepository: scanRepository,
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        for path in ["first", "second", "missing"] {
+            await ignoreError { _ = try await client.parse("https://haru.example.com/\(path)", .dummy) }
+        }
+
+        #expect(await reportRepository.waitForReportCount(2))
+        #expect(await reportRepository.reports.map(\.reason) == [.unexpectedStructure, .httpStatus(404)])
+        #expect(await reportRepository.reports.map(\.brand) == [.harufilm, .harufilm])
+    }
+
+    @Test("알리지 않는 원인은 안내만 반환하고 알림과 dump를 보내지 않는다")
+    func parseSilentFailure_sendsNothing() async {
+        let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository()
+        let scanRepository = FailingScanRepository { url in
+            guard url.lastPathComponent == "silent" else { return FailingScanRepository.unsupportedBrand }
+            return QRParsingFailure(brand: .photoism, reason: .webViewRequired, guidance: .fallbackToWebView(url))
+        }
+        let client = makeClient(
+            scanRepository: scanRepository,
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository
+        )
+
+        // 뒤이어 보낸 알림이 도착하면 앞선 실패는 이미 처리가 끝난 것입니다.
+        await ignoreError { _ = try await client.parse("https://example.com/silent", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await dumpRepository.waitForUploadCount(1))
+        #expect(await reportRepository.reports.map(\.reason) == [.unsupportedBrand])
+        #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
+    }
+
+    @Test("알림 전송에 실패하면 한 번 다시 보낸다")
+    func reportFailure_retriesOnce() async {
+        let reportRepository = RecordingReportRepository(failureCount: 1)
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr", .dummy) }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await reportRepository.attemptCount == 2)
+    }
+
+    @Test("다시 보내도 실패한 알림은 다음 스캔에서 보낸다")
+    func reportFailure_releasesReservationAfterRetryFails() async {
+        let reportRepository = RecordingReportRepository(failureCount: 2)
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        for _ in 0..<100 {
+            guard await reportRepository.reports.isEmpty else { break }
+            await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr", .dummy) }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await reportRepository.attemptCount == 3)
+    }
+
+    @Test("주소 해석 뒤의 실패는 QR 주소의 브랜드와 함께 알린다")
+    func reportFailure_attachesBrand() async {
+        let reportRepository = RecordingReportRepository()
+        let client = makeClient(
+            scanRepository: SupportedScanRepository(),
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        await client.reportFailure("https://supported.example.com/qr", .webViewDownloadFailed, .dummy)
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await reportRepository.reports.first?.brand == .monoMansion)
+        #expect(await reportRepository.reports.first?.userID == User.dummy.id)
+    }
 }
 
 private extension QRCodeScannerClientTests {
     func makeClient(
         scanRepository: any QRCodeScanRepository,
-        dumpRepository: any QRCodeDumpRepository
+        dumpRepository: any QRCodeDumpRepository,
+        reportRepository: any QRCodeFailureReportRepository = RecordingReportRepository()
     ) -> QRScannerClient {
         return withDependencies {
             $0.qrCodeScanRepository = scanRepository
             $0.qrCodeDumpRepository = dumpRepository
+            $0.qrCodeFailureReportRepository = reportRepository
+            $0.continuousClock = ImmediateClock()
         } operation: {
             QRScannerClient.makeLiveValue()
         }
@@ -122,32 +223,53 @@ private extension QRCodeScannerClientTests {
     }
 }
 
-private actor UnsupportedScanRepository: QRCodeScanRepository {
-    private(set) var notificationCount = 0
+private struct FailingScanRepository: QRCodeScanRepository {
+    static let unsupportedBrand = QRParsingFailure(brand: nil, reason: .unsupportedBrand, guidance: .unsupportedBrand)
 
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
-        throw .unsupportedBrand
+    private let failure: @Sendable (URL) -> QRParsingFailure
+
+    init(failure: @escaping @Sendable (URL) -> QRParsingFailure = { _ in Self.unsupportedBrand }) {
+        self.failure = failure
     }
 
-    func notifyUnsupportedBrand(url: URL, user: User) async throws {
-        notificationCount += 1
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
+        throw failure(qrCodeURL)
     }
 
-    func waitForNotification() async -> Bool {
-        for _ in 0..<1_000 {
-            guard notificationCount == 0 else { return true }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        return notificationCount > 0
-    }
+    func brand(for qrCodeURL: URL) -> QRCodeBrand? { failure(qrCodeURL).brand }
 }
 
 private struct SupportedScanRepository: QRCodeScanRepository {
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         ParsedQRResult(brand: .monoMansion, originalImage: Data([0x01]))
     }
 
-    func notifyUnsupportedBrand(url: URL, user: User) async throws {}
+    func brand(for qrCodeURL: URL) -> QRCodeBrand? { .monoMansion }
+}
+
+private actor RecordingReportRepository: QRCodeFailureReportRepository {
+    private var failureCount: Int
+    private(set) var attemptCount = 0
+    private(set) var reports: [QRCodeFailureReport] = []
+
+    init(failureCount: Int = 0) { self.failureCount = failureCount }
+
+    func send(_ report: QRCodeFailureReport) async throws {
+        attemptCount += 1
+        guard failureCount == 0 else {
+            failureCount -= 1
+            throw TestError.sendingFailed
+        }
+        reports.append(report)
+    }
+
+    func waitForReportCount(_ expectedCount: Int) async -> Bool {
+        for _ in 0..<1_000 {
+            guard reports.count < expectedCount else { return true }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return reports.count >= expectedCount
+    }
 }
 
 private actor RecordingDumpRepository: QRCodeDumpRepository {
@@ -213,4 +335,5 @@ private actor RecordingDumpRepository: QRCodeDumpRepository {
 
 private enum TestError: Error {
     case preparationFailed
+    case sendingFailed
 }

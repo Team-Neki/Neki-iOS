@@ -21,7 +21,11 @@ struct QRCodeWebURLParserTests {
         ("haru4.mx2.co.kr/@id", "http://haru4.mx2.co.kr/@id"),
         ("https://photoqr3.kr/R/id", "https://photoqr3.kr/R/id"),
         ("https://example.com:8080/a", "https://example.com:8080/a"),
-        ("example.com/a?next=https://other.com", "https://example.com/a?next=https://other.com")
+        ("example.com/a?next=https://other.com", "https://example.com/a?next=https://other.com"),
+        ("new-brand.example.com/a", "https://new-brand.example.com/a"),
+        ("사진.com/abc", "https://xn--vf4bi0o.com/abc"),
+        ("https://example.com/login\nPW: secret", "https://example.com/login"),
+        ("https://haru4.mx2.co.kr/@id 2026-12-30", "https://haru4.mx2.co.kr/@id")
     ])
     func url_readsWebAddress(string: String, expected: String) {
         #expect(QRCodeWebURLParser.url(from: string)?.absoluteString == expected)
@@ -42,6 +46,13 @@ struct QRCodeWebURLParserTests {
         "com.example.app:123456",
         "com.example.app:8080/oauth?code=SECRET",
         "com.example.app:8080?code=SECRET",
+        "S3cret!.abc/x",
+        "key=abc.def/xyz",
+        "-ab.cd/x",
+        "user%40example.com/a",
+        "hunter.two?",
+        "example.com/a password",
+        "https:// password",
         "안녕하세요",
         "https://",
         ""

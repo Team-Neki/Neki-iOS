@@ -16,10 +16,6 @@ struct PhotoSignatureCodeStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool {
-        QRCodeBrand.photosignatureCode.hostKeywords.contains { normalizedHost.contains($0) }
-    }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("포토시그니처 CODE 파싱 시도: \(qrCodeURL.absoluteString)")
 

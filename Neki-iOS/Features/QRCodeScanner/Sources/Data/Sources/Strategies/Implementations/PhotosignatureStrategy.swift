@@ -16,12 +16,10 @@ struct PhotoSignatureStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool { QRCodeBrand.photosignature.hostKeywords.contains { normalizedHost.contains($0) } }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("포토시그니처 파싱 시도: \(qrCodeURL.absoluteString)")
         
-        if qrCodeURL.host() == "photosignature-viewer.web.app" {
+        if qrCodeURL.host()?.lowercased() == "photosignature-viewer.web.app" {
             return try await parseViewerURL(qrCodeURL)
         }
         

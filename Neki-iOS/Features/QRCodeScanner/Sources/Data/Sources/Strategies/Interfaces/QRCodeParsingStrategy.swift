@@ -12,12 +12,11 @@ protocol QRCodeParsingStrategy {
     var brand: QRCodeBrand { get }
     var strategyType: ParsingStrategyType { get }
     
-    func canHandle(normalizedHost: String) -> Bool
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult
 }
 
 extension QRCodeParsingStrategy {
-    func canHandle(host: String) -> Bool { canHandle(normalizedHost: host.lowercased()) }
+    func canHandle(host: String) -> Bool { brand.supports(host: host) }
 }
 
 

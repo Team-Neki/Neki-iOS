@@ -23,24 +23,25 @@ public enum QRCodeBrand: CustomStringConvertible, Sendable {
     case theSayCheese
     case pixPixLink
 
-    /// QR Code 지원 브랜드의 도메인호스트입니다.
-    ///
-    /// - Note: QR 호스트 비교 시 정규화 기준으로서 소문자를 사용합니다.
-    var hostKeywords: [String] {
+    /// 브랜드로 인식할 QR 주소의 호스트 규칙입니다.
+    var hostRules: [QRCodeHostRule] {
         switch self {
-        case .life4cut: ["life4cut.net", "api.life4cut.net", "life-4cut.net"]
-        case .photoism: ["seobuk.kr"]
-        case .photogray: ["aprd.io", "pgshort.aprd.io"]
-        case .photosignature: ["photoqr3.kr", "photosignature-viewer.web.app"]
-        case .photosignatureCode: ["imagenetworks.web.app"]
-        case .monoMansion: ["qr.mono-mansion.com"]
+        case .life4cut: [.domain("life4cut.net"), .domain("life-4cut.net")]
+        case .photoism: [.domain("seobuk.kr")]
+        case .photogray: [.domain("aprd.io")]
+        case .photosignature: [.domain("photoqr3.kr"), .domain("photosignature-viewer.web.app")]
+        case .photosignatureCode: [.domain("imagenetworks.web.app")]
+        case .monoMansion: [.domain("qr.mono-mansion.com")]
         case .planBStudio: []
-        case .harufilm: ["haru4.mx2.co.kr", "haru3.mx2.co.kr", "haru2.mx2.co.kr", "haru1.mx2.co.kr", "haru.mx2.co.kr"]
-        case .auraPic: ["pos.aurapic.co.kr", "aurapic.co.kr"]
-        case .theSayCheese: ["thesaycheese.co.kr"]
-        case .pixPixLink: ["t.pixpixlink.com"]
+        // 다른 서비스도 쓸 수 있는 도메인이라 전체를 허용하지 않습니다.
+        case .harufilm: [.numberedSubdomain(prefix: "haru", domain: "mx2.co.kr")]
+        case .auraPic: [.domain("aurapic.co.kr")]
+        case .theSayCheese: [.domain("thesaycheese.co.kr")]
+        case .pixPixLink: [.domain("t.pixpixlink.com")]
         }
     }
+
+    func supports(host: String) -> Bool { hostRules.contains { $0.matches(host) } }
     
     public var description: String {
         switch self {

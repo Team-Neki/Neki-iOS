@@ -1,0 +1,52 @@
+//
+//  QRCodeWebURLParser.swift
+//  Neki-iOS
+//
+//  Created by SwainYun on 12/29/26.
+//
+
+import Foundation
+
+/// QR에 담긴 글자에서 웹 주소를 읽습니다.
+///
+/// - Important: QR에는 Wi-Fi 비밀번호나 2단계 인증 키도 담길 수 있습니다. 웹 주소로 읽히지 않은 내용은 앱 밖으로 보내지 않습니다.
+enum QRCodeWebURLParser {
+    private static let webSchemes: Set<String> = ["http", "https"]
+
+    /// 앞뒤 공백을 지우고, `https://`가 빠진 주소에는 붙여서 읽습니다.
+    static func url(from qrCodeString: String) -> URL? {
+        let trimmed = qrCodeString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              trimmed.lowercased().hasPrefix("\(scheme)://")
+        else { return urlByAddingScheme(to: trimmed) }
+
+        guard webSchemes.contains(scheme), url.host()?.isEmpty == false else { return nil }
+        return url
+    }
+
+    /// 웹 주소가 아닌 QR의 화면 안내입니다. 다른 앱의 링크는 미지원 브랜드로 안내합니다.
+    static func guidanceForNonWebContent(_ qrCodeString: String) -> QRParseError {
+        guard URL(string: qrCodeString)?.host() == nil else { return .unsupportedBrand }
+        return .invalidURL
+    }
+}
+
+private extension QRCodeWebURLParser {
+    static func urlByAddingScheme(to string: String) -> URL? {
+        guard string.contains(where: \.isWhitespace) == false,
+              let url = URL(string: "https://\(string)"),
+              // `mailto:a@b.com`이나 메일 주소는 사용자 정보가 있는 주소로 읽힙니다.
+              url.user() == nil,
+              let host = url.host(),
+              isDomainName(host)
+        else { return nil }
+        return url
+    }
+
+    static func isDomainName(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ $0.isEmpty == false }), let topLevelDomain = labels.last else { return false }
+        return topLevelDomain.count >= 2 && topLevelDomain.allSatisfy(\.isLetter)
+    }
+}

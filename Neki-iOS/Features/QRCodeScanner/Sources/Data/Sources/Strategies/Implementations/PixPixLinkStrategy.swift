@@ -16,10 +16,6 @@ struct PixPixLinkStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool {
-        QRCodeBrand.pixPixLink.hostKeywords.contains(normalizedHost)
-    }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("PixPixLink 파싱 시도: \(qrCodeURL.absoluteString)")
 

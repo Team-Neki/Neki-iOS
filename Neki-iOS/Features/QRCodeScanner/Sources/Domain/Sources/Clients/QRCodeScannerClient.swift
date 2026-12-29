@@ -48,7 +48,9 @@ private struct QRScannerClientFactory {
         } requestAccess: {
             await AVCaptureDevice.requestAccess(for: .video)
         } parse: { qrCodeString, user in
-            guard let qrCodeURL = URL(string: qrCodeString) else { throw QRParseError.invalidURL }
+            guard let qrCodeURL = QRCodeWebURLParser.url(from: qrCodeString) else {
+                throw QRCodeWebURLParser.guidanceForNonWebContent(qrCodeString)
+            }
             do {
                 return try await qrCodeScanRepository.parse(qrCodeURL)
             } catch let failure as QRParsingFailure {
@@ -66,7 +68,7 @@ private struct QRScannerClientFactory {
             guard let imageData = processed?.data else { throw QRParseError.parsingFailed }
             return ImageUploadEntity(data: imageData, format: .jpeg)
         } reportFailure: { qrCodeString, reason, request, user in
-            guard let qrCodeURL = URL(string: qrCodeString) else { return }
+            guard let qrCodeURL = QRCodeWebURLParser.url(from: qrCodeString) else { return }
             await reporter.report(QRCodeFailureReport(
                 sourceURL: qrCodeURL,
                 brand: qrCodeScanRepository.brand(for: qrCodeURL),

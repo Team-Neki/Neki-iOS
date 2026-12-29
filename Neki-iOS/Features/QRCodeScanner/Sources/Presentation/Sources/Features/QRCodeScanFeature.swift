@@ -19,6 +19,8 @@ struct QRCodeScanFeature {
         var isLightOn: Bool = false
         var isLoading: Bool = false
         
+        /// 마지막으로 읽은 QR 주소입니다. 웹뷰나 이미지 처리에서 실패했을 때 함께 알립니다.
+        var scannedURLString: String?
         var webViewURL: URL?
         
         var isManualDownloadNeededAlertPresented: Bool = false
@@ -110,6 +112,7 @@ struct QRCodeScanFeature {
                 guard state.isLoading == false, state.isCameraActive else { return .none }
                 let user = state.user
                 state.isLoading = true
+                state.scannedURLString = urlString
                 Logger.presentation.debug("QR 스캔 감지: \(urlString)")
                 
                 return .run { send in
@@ -137,7 +140,8 @@ struct QRCodeScanFeature {
                 state.isWebViewPresented = false
                 Logger.presentation.error("웹뷰 다운로드 실패: \(error)")
                 // TODO: 토스트
-                return .none
+                guard let reason = webViewFailureReason(error) else { return .none }
+                return reportFailure(reason, state: state)
                 
                 // MARK: - Image Processing Logic
             case let .requestImageProcessing(imageData):
@@ -154,7 +158,7 @@ struct QRCodeScanFeature {
                 guard let image else {
                     Logger.presentation.error("이미지 압축 실패")
                     // TODO: 토스트
-                    return .none
+                    return reportFailure(.imageProcessingFailed, state: state)
                 }
                 return .send(.addPhotoFromQRScanner(image))
                 
@@ -162,6 +166,24 @@ struct QRCodeScanFeature {
                 return .none
             }
         }
+    }
+    
+    private func reportFailure(_ reason: QRParsingFailure.Reason, state: State) -> Effect<Action> {
+        guard let urlString = state.scannedURLString else { return .none }
+        let user = state.user
+        return .run { _ in await qrScannerClient.reportFailure(urlString, reason, user) }
+    }
+    
+    /// 웹뷰 오류 가운데 다운로드 실패로 볼 것만 원인으로 바꿉니다.
+    private func webViewFailureReason(_ error: Error) -> QRParsingFailure.Reason? {
+        let nsError = error as NSError
+        // 이미지 주소를 앱이 직접 내려받으려고 페이지 이동을 막아도 이 오류가 오므로 실패로 세지 않습니다.
+        let isNavigationInterruptedByPolicy = nsError.domain == "WebKitErrorDomain" && nsError.code == 102
+        guard isNavigationInterruptedByPolicy == false else { return nil }
+        guard error is URLError || error is CancellationError else { return .webViewDownloadFailed }
+        
+        let reason = QRParsingFailure.Reason(transportError: error)
+        return reason == .offline || reason == .cancelled ? nil : .webViewDownloadFailed
     }
     
     private func handleError(_ error: Error, state: inout State) -> Effect<Action> {

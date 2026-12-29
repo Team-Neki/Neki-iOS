@@ -12,8 +12,16 @@ import Foundation
 /// - Important: QR에는 Wi-Fi 비밀번호나 2단계 인증 키도 담길 수 있습니다. 웹 주소로 읽히지 않은 내용은 앱 밖으로 보내지 않습니다.
 enum QRCodeWebURLParser {
     private static let webSchemes: Set<String> = ["http", "https"]
+    /// `http` 접속을 허용한 도메인입니다. Info.plist의 `NSExceptionDomains`와 맞춥니다.
+    private static let insecureHosts: [QRCodeHostRule] = [
+        .domain("mx2.co.kr"),
+        .domain("photoqr3.kr"),
+        .domain("thesaycheese.co.kr")
+    ]
 
-    /// 앞뒤 공백을 지우고, `https://`가 빠진 주소에는 붙여서 읽습니다.
+    /// 앞뒤 공백을 지우고, 스킴이 빠진 주소에는 붙여서 읽습니다.
+    ///
+    /// 스킴이 없으면 비밀번호나 파일 이름도 도메인처럼 보일 수 있어, 경로나 쿼리가 있거나 `www.`로 시작할 때만 주소로 봅니다.
     static func url(from qrCodeString: String) -> URL? {
         let trimmed = qrCodeString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
@@ -27,7 +35,8 @@ enum QRCodeWebURLParser {
 
     /// 웹 주소가 아닌 QR의 화면 안내입니다. 다른 앱의 링크는 미지원 브랜드로 안내합니다.
     static func guidanceForNonWebContent(_ qrCodeString: String) -> QRParseError {
-        guard URL(string: qrCodeString)?.host() == nil else { return .unsupportedBrand }
+        let trimmed = qrCodeString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard URL(string: trimmed)?.host() == nil else { return .unsupportedBrand }
         return .invalidURL
     }
 }
@@ -39,9 +48,18 @@ private extension QRCodeWebURLParser {
               // `mailto:a@b.com`이나 메일 주소는 사용자 정보가 있는 주소로 읽힙니다.
               url.user() == nil,
               let host = url.host(),
-              isDomainName(host)
+              isDomainName(host),
+              hasEmptyPort(string) == false,
+              host.lowercased().hasPrefix("www.") || url.path().isEmpty == false || url.query() != nil
         else { return nil }
-        return url
+
+        guard insecureHosts.contains(where: { $0.matches(host) }) else { return url }
+        return URL(string: "http://\(string)")
+    }
+
+    /// `com.example.app:/path`처럼 콜론 뒤에 포트가 없는 다른 앱의 링크인지 봅니다.
+    static func hasEmptyPort(_ string: String) -> Bool {
+        string.prefix { "/?#".contains($0) == false }.hasSuffix(":")
     }
 
     static func isDomainName(_ host: String) -> Bool {

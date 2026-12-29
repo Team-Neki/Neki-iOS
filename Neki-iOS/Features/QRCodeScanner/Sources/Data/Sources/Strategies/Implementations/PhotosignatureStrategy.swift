@@ -40,12 +40,11 @@ struct PhotoSignatureStrategy: QRCodeParsingStrategy {
             throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
         
-        let data = try await downloadImage(
+        return try await downloadImage(
             for: URLRequest(url: imageSourceURL),
             using: session,
             showingOnHTTPError: .fallbackToWebView(qrCodeURL)
         )
-        return ParsedQRResult(brand: brand, originalImage: data)
     }
 }
 
@@ -61,12 +60,11 @@ private extension PhotoSignatureStrategy {
             throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
         
-        let data = try await downloadImage(
+        return try await downloadImage(
             for: URLRequest(url: imageSourceURL),
             using: session,
             showingOnHTTPError: .fallbackToWebView(qrCodeURL)
         )
-        return ParsedQRResult(brand: brand, originalImage: data)
     }
     
     func sessionID(from qrCodeURL: URL) -> String? {

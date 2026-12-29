@@ -49,17 +49,16 @@ struct Life4CutStrategy: QRCodeParsingStrategy {
         let imageSourceURLString = "https://\(bucket).s3.\(region).amazonaws.com\(folderPath)/image.jpg"
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("S3 URL 생성 불가. 웹뷰 폴백 시도.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         var imageRequest = URLRequest(url: imageSourceURL)
         imageRequest.setValue("https://download.life4cut.net", forHTTPHeaderField: "Referer")
         
-        let data = try await downloadImage(
+        return try await downloadImage(
             for: imageRequest,
             using: session,
             showingOnHTTPError: .imageDownloadFailed
         )
-        return ParsedQRResult(brand: brand, originalImage: data)
     }
 }

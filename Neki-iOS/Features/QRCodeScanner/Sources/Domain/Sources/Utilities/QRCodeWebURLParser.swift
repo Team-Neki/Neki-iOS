@@ -21,13 +21,15 @@ enum QRCodeWebURLParser {
 
     /// 앞뒤 공백을 지우고, 스킴이 빠진 주소에는 붙여서 읽습니다.
     ///
+    /// 주소 뒤에 공백이나 줄바꿈으로 이어진 글자는 주소가 아니므로 버립니다.
     /// 스킴이 없으면 비밀번호나 파일 이름도 도메인처럼 보일 수 있어, 경로나 쿼리가 있거나 `www.`로 시작할 때만 주소로 봅니다.
     /// `com.example.app:8080/path`는 포트가 있는 주소인지 다른 앱의 링크인지 알 수 없어, 스킴 없이 콜론이 있으면 주소로 보지 않습니다.
     static func url(from qrCodeString: String) -> URL? {
         let trimmed = qrCodeString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
+        let address = String(trimmed.prefix { $0.isWhitespace == false })
+        guard let url = URL(string: address),
               let scheme = url.scheme?.lowercased(),
-              trimmed.lowercased().hasPrefix("\(scheme)://")
+              address.lowercased().hasPrefix("\(scheme)://")
         else { return urlByAddingScheme(to: trimmed) }
 
         guard webSchemes.contains(scheme), url.host()?.isEmpty == false else { return nil }
@@ -51,7 +53,7 @@ private extension QRCodeWebURLParser {
               let host = url.host(),
               isDomainName(host),
               hasColonBeforePath(string) == false,
-              host.lowercased().hasPrefix("www.") || url.path().isEmpty == false || url.query() != nil
+              host.lowercased().hasPrefix("www.") || url.path().isEmpty == false || url.query()?.isEmpty == false
         else { return nil }
 
         guard insecureHosts.contains(where: { $0.matches(host) }) else { return url }
@@ -64,7 +66,15 @@ private extension QRCodeWebURLParser {
 
     static func isDomainName(_ host: String) -> Bool {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, labels.allSatisfy({ $0.isEmpty == false }), let topLevelDomain = labels.last else { return false }
+        guard labels.count >= 2, labels.allSatisfy(isDomainLabel), let topLevelDomain = labels.last else { return false }
         return topLevelDomain.count >= 2 && topLevelDomain.allSatisfy(\.isLetter)
+    }
+
+    static func isDomainLabel(_ label: Substring) -> Bool {
+        // 한글 도메인은 퍼센트 인코딩된 상태로 들어옵니다.
+        guard let name = label.removingPercentEncoding,
+              name.isEmpty == false, name.hasPrefix("-") == false, name.hasSuffix("-") == false
+        else { return false }
+        return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
     }
 }

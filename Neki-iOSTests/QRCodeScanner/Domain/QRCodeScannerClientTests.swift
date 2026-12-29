@@ -234,7 +234,7 @@ struct QRCodeScannerClientTests {
         let historyRepository = InMemoryHistoryRepository()
         let scanRepository = FailingScanRepository { url in
             guard url.lastPathComponent == "expired" else { return FailingScanRepository.unsupportedBrand }
-            return QRParsingFailure(brand: .life4cut, reason: .httpStatus(404), request: nil, guidance: .imageDownloadFailed)
+            return Self.expiredFailure
         }
         func makeRelaunchedClient() -> QRScannerClient {
             makeClient(
@@ -246,13 +246,75 @@ struct QRCodeScannerClientTests {
         }
 
         await ignoreError { _ = try await makeRelaunchedClient().parse("https://example.com/expired", .dummy) }
-        #expect(await historyRepository.waitForSentCount(1))
+        // 알림과 dump의 기록이 모두 남을 때까지 기다립니다.
+        #expect(await historyRepository.waitForSentCount(2))
         let relaunchedClient = makeRelaunchedClient()
         await ignoreError { _ = try await relaunchedClient.parse("https://example.com/expired", .dummy) }
         await ignoreError { _ = try await relaunchedClient.parse("https://example.com/sentinel", .dummy) }
 
         #expect(await reportRepository.waitForReportCount(2))
         #expect(await reportRepository.reports.map(\.reason) == [.httpStatus(404), .unsupportedBrand])
+    }
+
+    @Test("알림을 보낸 뒤 dump만 실패했으면 같은 날 dump만 다시 시도한다")
+    func expiredFailure_retriesOnlyFailedDump() async {
+        let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository(preparationFailureCount: 1)
+        let historyRepository = InMemoryHistoryRepository()
+        let client = makeClient(
+            scanRepository: FailingScanRepository { _ in Self.expiredFailure },
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository,
+            historyRepository: historyRepository
+        )
+
+        await ignoreError { _ = try await client.parse("https://example.com/expired", .dummy) }
+        #expect(await historyRepository.waitForSentCount(1))
+        #expect(await dumpRepository.waitForFetchCount(1))
+        for _ in 0..<100 {
+            guard await dumpRepository.uploadCount == 0 else { break }
+            await ignoreError { _ = try await client.parse("https://example.com/expired", .dummy) }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+
+        #expect(await dumpRepository.waitForUploadCount(1))
+        #expect(await dumpRepository.fetchCount == 2)
+        #expect(await reportRepository.attemptCount == 1)
+    }
+
+    @Test("앱이 날짜를 넘겨 실행 중이면 만료로 보이는 실패만 다음 날 다시 알린다")
+    func runningPastMidnight_reportsOnlyDailyLimitedFailureAgain() async {
+        let now = LockIsolated(Date(timeIntervalSince1970: 1_800_000_000))
+        let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository()
+        let historyRepository = InMemoryHistoryRepository(now: { now.value })
+        let client = makeClient(
+            scanRepository: FailingScanRepository { url in
+                url.lastPathComponent == "expired" ? Self.expiredFailure : FailingScanRepository.unsupportedBrand
+            },
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository,
+            historyRepository: historyRepository,
+            now: { now.value }
+        )
+
+        for path in ["unsupported", "expired"] {
+            await ignoreError { _ = try await client.parse("https://example.com/\(path)", .dummy) }
+        }
+        #expect(await reportRepository.waitForReportCount(2))
+        #expect(await dumpRepository.waitForUploadCount(2))
+        #expect(await historyRepository.waitForSentCount(2))
+
+        now.withValue { $0 += 24 * 60 * 60 }
+        for path in ["unsupported", "expired", "sentinel"] {
+            await ignoreError { _ = try await client.parse("https://example.com/\(path)", .dummy) }
+        }
+
+        #expect(await reportRepository.waitForReportCount(4))
+        #expect(await dumpRepository.waitForUploadCount(4))
+        let reportedPaths = await reportRepository.reports.map(\.sourceURL.lastPathComponent)
+        #expect(reportedPaths.sorted() == ["expired", "expired", "sentinel", "unsupported"])
+        #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["unsupported", "expired", "expired", "sentinel"])
     }
 
     @Test("거절된 알림은 다시 보내지 않는다")
@@ -320,14 +382,27 @@ struct QRCodeScannerClientTests {
 }
 
 private extension QRCodeScannerClientTests {
+    static let expiredFailure = QRParsingFailure(
+        brand: .life4cut,
+        reason: .httpStatus(404),
+        request: nil,
+        guidance: .imageDownloadFailed
+    )
     static let webViewFailure = QRParsingFailure.Reason.webViewDownloadFailed(domain: "WKErrorDomain", code: 4)
+
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }
 
     func makeClient(
         scanRepository: any QRCodeScanRepository,
         dumpRepository: any QRCodeDumpRepository,
         reportRepository: any QRCodeFailureReportRepository = RecordingReportRepository(),
         historyRepository: any QRCodeFailureReportHistoryRepository = InMemoryHistoryRepository(),
-        clock: any Clock<Duration> = ImmediateClock()
+        clock: any Clock<Duration> = ImmediateClock(),
+        now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }
     ) -> QRScannerClient {
         return withDependencies {
             $0.qrCodeScanRepository = scanRepository
@@ -335,6 +410,8 @@ private extension QRCodeScannerClientTests {
             $0.qrCodeFailureReportRepository = reportRepository
             $0.qrCodeFailureReportHistoryRepository = historyRepository
             $0.continuousClock = clock
+            $0.date = DateGenerator(now)
+            $0.calendar = Self.calendar
         } operation: {
             QRScannerClient.makeLiveValue()
         }
@@ -406,12 +483,22 @@ private actor RecordingReportRepository: QRCodeFailureReportRepository {
     }
 }
 
-/// 앱을 다시 실행해도 남는 저장소의 대역입니다. 날짜는 바뀌지 않는다고 봅니다.
+/// 앱을 다시 실행해도 남는 저장소의 대역입니다. 하루가 지난 기록은 보내지 않은 것으로 봅니다.
 private actor InMemoryHistoryRepository: QRCodeFailureReportHistoryRepository {
-    private var sentReports: [QRCodeFailureReport] = []
+    private let now: @Sendable () -> Date
+    private var sentReports: [(delivery: QRCodeFailureReportDelivery, report: QRCodeFailureReport, sentAt: Date)] = []
 
-    func hasSentToday(_ report: QRCodeFailureReport) -> Bool { sentReports.contains(report) }
-    func markSent(_ report: QRCodeFailureReport) { sentReports.append(report) }
+    init(now: @escaping @Sendable () -> Date = { .distantPast }) { self.now = now }
+
+    func hasSentToday(_ delivery: QRCodeFailureReportDelivery, for report: QRCodeFailureReport) -> Bool {
+        sentReports.contains {
+            $0.delivery == delivery && $0.report == report && now().timeIntervalSince($0.sentAt) < 24 * 60 * 60
+        }
+    }
+
+    func markSent(_ delivery: QRCodeFailureReportDelivery, for report: QRCodeFailureReport) {
+        sentReports.append((delivery, report, now()))
+    }
 
     func waitForSentCount(_ expectedCount: Int) async -> Bool {
         for _ in 0..<1_000 {

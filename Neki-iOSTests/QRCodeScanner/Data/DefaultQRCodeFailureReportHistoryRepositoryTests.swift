@@ -29,13 +29,14 @@ struct DefaultQRCodeFailureReportHistoryRepositoryTests {
         let imageReport = try makeReport(stage: .image)
         let pageReport = try makeReport(stage: .page)
 
-        try await makeRepository().markSent(imageReport)
+        try await makeRepository().markSent(.notification, for: imageReport)
 
-        #expect(try await makeRepository().hasSentToday(imageReport))
-        #expect(try await makeRepository().hasSentToday(pageReport) == false)
+        #expect(try await makeRepository().hasSentToday(.notification, for: imageReport))
+        #expect(try await makeRepository().hasSentToday(.notification, for: pageReport) == false)
+        #expect(try await makeRepository().hasSentToday(.htmlDump, for: imageReport) == false)
 
         now.withValue { $0 += 24 * 60 * 60 }
-        #expect(try await makeRepository().hasSentToday(imageReport) == false)
+        #expect(try await makeRepository().hasSentToday(.notification, for: imageReport) == false)
     }
 }
 

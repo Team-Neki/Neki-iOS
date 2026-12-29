@@ -11,6 +11,7 @@ import Testing
 struct QRCodeBrandTests {
     @Test("도메인 자신과 하위 도메인을 대소문자 구분 없이 인식한다", arguments: [
         (QRCodeBrand.life4cut, "api.life4cut.net"),
+        (.life4cut, "download.life-4cut.net"),
         (.photoism, "qr.SeoBuk.kr"),
         (.photogray, "pgshort.aprd.io"),
         (.auraPic, "pos.aurapic.co.kr"),

@@ -152,8 +152,33 @@ struct QRCodeScannerClientTests {
         #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
     }
 
-    @Test("웹 주소가 아닌 QR은 기존 안내만 하고 내용을 보내지 않는다")
-    func parseNonWebContent_sendsNothing() async {
+    @Test("웹 주소가 아닌 QR은 안내만 하고 내용을 보내지 않는다", arguments: [
+        "otpauth://totp/Example:user?secret=ABC", "my.secret.password"
+    ])
+    func nonWebContent_sendsNothing(qrCodeString: String) async {
+        let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository()
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository
+        )
+
+        await ignoreError {
+            _ = try await client.parse(qrCodeString, .dummy)
+            Issue.record("안내 오류가 필요합니다.")
+        }
+        await client.reportFailure(qrCodeString, .imageProcessingFailed, nil, .dummy)
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await dumpRepository.waitForUploadCount(1))
+        #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["sentinel"])
+        #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
+    }
+
+    @Test("스킴이 빠진 신규 브랜드 주소도 전체 주소를 담아 알린다")
+    func unsupportedBrandWithoutScheme_reportsFullURL() async {
         let reportRepository = RecordingReportRepository()
         let client = makeClient(
             scanRepository: FailingScanRepository(),
@@ -161,19 +186,11 @@ struct QRCodeScannerClientTests {
             reportRepository: reportRepository
         )
 
-        do {
-            _ = try await client.parse("otpauth://totp/Example:user?secret=ABC", .dummy)
-            Issue.record("미지원 안내가 필요합니다.")
-        } catch {
-            guard case QRParseError.unsupportedBrand = error else {
-                Issue.record("예상하지 못한 오류: \(error)")
-                return
-            }
-        }
-        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+        await ignoreError { _ = try await client.parse("newbrand.example.com/photo/123?token=a", .dummy) }
 
         #expect(await reportRepository.waitForReportCount(1))
-        #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["sentinel"])
+        #expect(await reportRepository.reports.map(\.sourceURL.absoluteString) == ["https://newbrand.example.com/photo/123?token=a"])
+        #expect(await reportRepository.reports.map(\.userID) == [User.dummy.id])
     }
 
     @Test("알림 전송에 실패하면 한 번 다시 보낸다")

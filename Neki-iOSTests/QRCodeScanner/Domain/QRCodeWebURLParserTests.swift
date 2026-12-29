@@ -15,6 +15,11 @@ struct QRCodeWebURLParserTests {
         ("HTTP://example.com/a", "HTTP://example.com/a"),
         (" https://example.com/a\n", "https://example.com/a"),
         ("www.example.com/a", "https://www.example.com/a"),
+        ("www.example.com", "https://www.example.com"),
+        ("example.com?id=1", "https://example.com?id=1"),
+        ("photoqr3.kr/R/id/index.html", "http://photoqr3.kr/R/id/index.html"),
+        ("haru4.mx2.co.kr/@id", "http://haru4.mx2.co.kr/@id"),
+        ("https://photoqr3.kr/R/id", "https://photoqr3.kr/R/id"),
         ("example.com:8080/a", "https://example.com:8080/a"),
         ("example.com/a?next=https://other.com", "https://example.com/a?next=https://other.com")
     ])
@@ -30,11 +35,24 @@ struct QRCodeWebURLParserTests {
         "user@example.com",
         "tel:01012345678",
         "geo:37.5,127.0",
+        "my.secret.password",
+        "report.pdf",
+        "eyJhbGci.eyJzdWIi.SflKxwRJ",
+        "com.example.app:/oauth?code=SECRET",
+        "com.example.app:123456",
         "안녕하세요",
         "https://",
         ""
     ])
     func url_rejectsOtherContent(string: String) {
         #expect(QRCodeWebURLParser.url(from: string) == nil)
+    }
+
+    @Test("다른 앱의 링크는 앞뒤 공백이 있어도 미지원 브랜드로 안내한다")
+    func guidance_ignoresSurroundingWhitespace() {
+        guard case .unsupportedBrand = QRCodeWebURLParser.guidanceForNonWebContent(" otpauth://totp/Example\n") else {
+            Issue.record("미지원 안내가 필요합니다.")
+            return
+        }
     }
 }

@@ -152,6 +152,30 @@ struct QRCodeScannerClientTests {
         #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
     }
 
+    @Test("웹 주소가 아닌 QR은 기존 안내만 하고 내용을 보내지 않는다")
+    func parseNonWebContent_sendsNothing() async {
+        let reportRepository = RecordingReportRepository()
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        do {
+            _ = try await client.parse("otpauth://totp/Example:user?secret=ABC", .dummy)
+            Issue.record("미지원 안내가 필요합니다.")
+        } catch {
+            guard case QRParseError.unsupportedBrand = error else {
+                Issue.record("예상하지 못한 오류: \(error)")
+                return
+            }
+        }
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["sentinel"])
+    }
+
     @Test("알림 전송에 실패하면 한 번 다시 보낸다")
     func reportFailure_retriesOnce() async {
         let reportRepository = RecordingReportRepository(failureCount: 1)

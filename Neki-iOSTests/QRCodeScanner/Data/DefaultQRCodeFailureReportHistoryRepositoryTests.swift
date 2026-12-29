@@ -46,8 +46,7 @@ private extension DefaultQRCodeFailureReportHistoryRepositoryTests {
             sourceURL: try #require(URL(string: "https://example.com/id")),
             brand: .life4cut,
             reason: .httpStatus(403),
-            request: .init(stage: stage, host: "example.com"),
-            userID: 7
+            request: .init(stage: stage, host: "example.com")
         )
     }
 }

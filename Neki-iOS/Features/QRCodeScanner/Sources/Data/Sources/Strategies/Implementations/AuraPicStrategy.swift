@@ -69,7 +69,7 @@ private extension AuraPicStrategy {
             (data, response) = try await session.data(for: request, delegate: nil)
         } catch {
             Logger.network.error("아우라픽 촬영 데이터 조회 실패: \(error.localizedDescription)")
-            throw requestFailure(error, showing: .fallbackToWebView(qrCodeURL))
+            throw requestFailure(error, requesting: endpointURL, showing: .fallbackToWebView(qrCodeURL))
         }
 
         guard let httpResponse = response as? HTTPURLResponse,
@@ -77,15 +77,15 @@ private extension AuraPicStrategy {
               let decodedResponse = try? JSONDecoder().decode(AuraPicShootDataDTO.Response.self, from: data)
         else {
             Logger.network.warning("아우라픽 촬영 데이터 응답 해석 실패. 웹뷰 폴백.")
-            throw failure(missingContentReason(in: response), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         guard decodedResponse.result else {
             Logger.domain.notice("아우라픽 촬영 데이터 조회 결과 없음. 웹뷰 폴백.")
-            throw failure(.contentUnavailable, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.contentUnavailable, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         guard let shootData = decodedResponse.datas?.first else {
             Logger.data.error("아우라픽 촬영 데이터 응답 누락. 웹뷰 폴백.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         return shootData
     }
@@ -101,11 +101,11 @@ private extension AuraPicStrategy {
         } catch {
             // 연결이 끊긴 경우에만 네트워크 오류로 안내합니다.
             guard error.reason == .offline else { throw error }
-            throw failure(.offline, showing: .networkError(.networkFail))
+            throw failure(.offline, at: error.request, showing: .networkError(.networkFail))
         }
         guard data.isEmpty == false else {
             Logger.network.warning("아우라픽 이미지 응답이 비어 있음.")
-            throw failure(.invalidImage, showing: .imageDownloadFailed)
+            throw failure(.invalidImage, at: .init(stage: .image, url: imageSourceURL), showing: .imageDownloadFailed)
         }
         return data
     }

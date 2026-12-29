@@ -16,7 +16,7 @@ struct QRScannerClient {
     /// QR로 받은 원본 사진을 줄여 올릴 사진으로 만듭니다. 서버에는 앨범을 고른 뒤 앨범 묻기 팝업이 올립니다.
     var processImage: @Sendable (_ data: Data) async throws -> ImageUploadEntity
     /// 주소 해석 뒤에 생긴 실패를 팀에 알립니다. 전송이 끝나기를 기다리지 않습니다.
-    var reportFailure: @Sendable (_ qrCodeString: String, QRParsingFailure.Reason, User) async -> Void
+    var reportFailure: @Sendable (_ qrCodeString: String, QRParsingFailure.Reason, QRParsingFailure.FailedRequest?, User) async -> Void
 }
 
 extension QRScannerClient: DependencyKey {
@@ -31,12 +31,14 @@ private struct QRScannerClientFactory {
     @Dependency(\.qrCodeScanRepository) private var qrCodeScanRepository
     @Dependency(\.qrCodeDumpRepository) private var qrCodeDumpRepository
     @Dependency(\.qrCodeFailureReportRepository) private var qrCodeFailureReportRepository
+    @Dependency(\.qrCodeFailureReportHistoryRepository) private var qrCodeFailureReportHistoryRepository
     @Dependency(\.continuousClock) private var clock
 
     func makeClient() -> QRScannerClient {
         let qrCodeScanRepository = qrCodeScanRepository
         let reporter = QRCodeFailureReporter(
             reportRepository: qrCodeFailureReportRepository,
+            historyRepository: qrCodeFailureReportHistoryRepository,
             dumpRepository: qrCodeDumpRepository,
             clock: clock
         )
@@ -54,6 +56,7 @@ private struct QRScannerClientFactory {
                     sourceURL: qrCodeURL,
                     brand: failure.brand,
                     reason: failure.reason,
+                    request: failure.request,
                     userID: user.id
                 ))
                 throw failure.guidance
@@ -62,12 +65,13 @@ private struct QRScannerClientFactory {
             let processed = await ImageDownsamplingProcessor.process(data: data)
             guard let imageData = processed?.data else { throw QRParseError.parsingFailed }
             return ImageUploadEntity(data: imageData, format: .jpeg)
-        } reportFailure: { qrCodeString, reason, user in
+        } reportFailure: { qrCodeString, reason, request, user in
             guard let qrCodeURL = URL(string: qrCodeString) else { return }
             await reporter.report(QRCodeFailureReport(
                 sourceURL: qrCodeURL,
                 brand: qrCodeScanRepository.brand(for: qrCodeURL),
                 reason: reason,
+                request: request,
                 userID: user.id
             ))
         }

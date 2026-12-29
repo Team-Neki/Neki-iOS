@@ -29,7 +29,7 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
             (_, response) = try await session.data(for: request, delegate: nil)
         } catch {
             Logger.network.error("초기 네트워크 접속 실패: \(error.localizedDescription)")
-            throw requestFailure(error, showing: .fallbackToWebView(qrCodeURL))
+            throw requestFailure(error, requesting: qrCodeURL, showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 2. 파라미터 추출 및 디코딩 로직
@@ -39,14 +39,14 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
               let idValue = components.queryItems?.first(where: { $0.name == "id" })?.value
         else {
             Logger.domain.warning("리다이렉트 URL에서 id 파라미터 찾기 실패. 웹뷰 폴백.")
-            throw failure(missingContentReason(in: response), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         // Base64 디코딩 실패 시 폴백
         guard let data = Data(base64Encoded: idValue),
               let decodedString = String(data: data, encoding: .utf8) else {
             Logger.data.error("Base64 디코딩 실패. 웹뷰 폴백.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 3. 디코딩된 문자열에서 sessionId 추출
@@ -55,14 +55,14 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
         
         guard let sessionID = dummyComponents.queryItems?.first(where: { $0.name == "sessionId" })?.value else {
             Logger.domain.warning("sessionId 추출 실패. 웹뷰 폴백.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 4. 최종 이미지 URL 구성
         let imageSourceURLString = "https://pg-qr-resource.aprd.io/\(sessionID)/image.jpg"
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("최종 이미지 URL 구성 불가.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 5. 다운로드

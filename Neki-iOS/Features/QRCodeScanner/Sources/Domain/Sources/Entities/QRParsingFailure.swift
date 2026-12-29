@@ -13,10 +13,26 @@ import Foundation
 public struct QRParsingFailure: Error {
     public let brand: QRCodeBrand?
     public let reason: Reason
+    /// 실패한 요청입니다. 요청을 보내기 전에 실패했거나 어느 요청인지 알 수 없으면 `nil`입니다.
+    public let request: FailedRequest?
     public let guidance: QRParseError
 }
 
 extension QRParsingFailure {
+    /// QR 주소와 이미지 주소의 호스트가 다른 브랜드가 많아, 실제로 실패한 요청을 따로 남깁니다.
+    public struct FailedRequest: Hashable, Sendable {
+        public enum Stage: Hashable, Sendable {
+            /// 이미지 주소를 찾는 페이지나 API
+            case page
+            case image
+            case webViewPage
+            case webViewImage
+        }
+
+        public let stage: Stage
+        public let host: String?
+    }
+
     public enum Reason: Hashable, Sendable {
         case unsupportedBrand
         case invalidURL
@@ -27,13 +43,18 @@ extension QRParsingFailure {
         /// 서버가 사진이 없다고 응답했습니다. 만료와 구조 변경을 구분할 수 없습니다.
         case contentUnavailable
         case httpStatus(Int)
+        /// DNS, 연결, 보안 연결 단계에서 실패해 서버의 응답을 받지 못했습니다.
         case unreachableHost(URLError.Code)
+        /// 접속 불가로 단정할 수 없는 그 밖의 통신 오류입니다.
+        case requestFailed(URLError.Code)
         case timedOut
         case offline
+        /// 셀룰러 데이터 차단처럼 기기 설정이나 상태가 통신을 막았습니다.
+        case networkRestricted
         case cancelled
         /// 처음부터 웹뷰로 받는 브랜드입니다. 고장이 아닙니다.
         case webViewRequired
-        case webViewDownloadFailed
+        case webViewDownloadFailed(domain: String, code: Int)
         case imageProcessingFailed
     }
 }
@@ -49,7 +70,35 @@ extension QRParsingFailure.Reason {
         case .cancelled: self = .cancelled
         case .notConnectedToInternet, .networkConnectionLost: self = .offline
         case .timedOut: self = .timedOut
-        case let code: self = .unreachableHost(code ?? .unknown)
+        case .dataNotAllowed, .internationalRoamingOff, .callIsActive: self = .networkRestricted
+        case let code?:
+            self = Self.unreachableHostCodes.contains(code) ? .unreachableHost(code) : .requestFailed(code)
+        case nil: self = .requestFailed(.unknown)
         }
+    }
+}
+
+private extension QRParsingFailure.Reason {
+    static let unreachableHostCodes: Set<URLError.Code> = [
+        .cannotFindHost,
+        .dnsLookupFailed,
+        .cannotConnectToHost,
+        .secureConnectionFailed,
+        .serverCertificateHasBadDate,
+        .serverCertificateUntrusted,
+        .serverCertificateHasUnknownRoot,
+        .serverCertificateNotYetValid,
+        .appTransportSecurityRequiresSecureConnection
+    ]
+}
+
+extension QRParsingFailure.FailedRequest {
+    init(stage: Stage, url: URL?) {
+        self.init(stage: stage, host: url?.host()?.lowercased())
+    }
+
+    /// 리다이렉트된 뒤 실패했다면 처음 요청한 주소가 아니라 실패한 주소를 남깁니다.
+    init(stage: Stage, url: URL?, transportError: any Error) {
+        self.init(stage: stage, url: (transportError as? URLError)?.failingURL ?? url)
     }
 }

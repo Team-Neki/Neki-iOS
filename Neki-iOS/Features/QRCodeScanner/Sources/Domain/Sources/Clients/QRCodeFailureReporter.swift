@@ -10,20 +10,25 @@ import os
 
 /// QR 실패를 정책에 따라 팀에 알리고 페이지 HTML을 남깁니다.
 struct QRCodeFailureReporter {
-    private static let retryDelay: Duration = .seconds(2)
+    private static let defaultRetryDelay: Duration = .seconds(2)
+    /// 서버가 이보다 오래 기다리라고 하면 이번에는 보내지 않고 다음 스캔에 맡깁니다.
+    private static let maximumRetryDelay: Duration = .seconds(60)
 
     private let reportRepository: any QRCodeFailureReportRepository
+    private let historyRepository: any QRCodeFailureReportHistoryRepository
     private let dumpRepository: any QRCodeDumpRepository
     private let clock: any Clock<Duration>
-    private let notificationSession = QRCodeReportSession()
-    private let dumpSession = QRCodeReportSession()
+    private let notificationSession = QRCodeReportSession(runsSerially: false)
+    private let dumpSession = QRCodeReportSession(runsSerially: true)
 
     init(
         reportRepository: any QRCodeFailureReportRepository,
+        historyRepository: any QRCodeFailureReportHistoryRepository,
         dumpRepository: any QRCodeDumpRepository,
         clock: any Clock<Duration>
     ) {
         self.reportRepository = reportRepository
+        self.historyRepository = historyRepository
         self.dumpRepository = dumpRepository
         self.clock = clock
     }
@@ -31,8 +36,9 @@ struct QRCodeFailureReporter {
     /// 전송을 예약하고 바로 돌아옵니다.
     func report(_ report: QRCodeFailureReport) async {
         let policy = QRCodeFailureReportPolicy(reason: report.reason)
+        if policy.isLimitedToOncePerDay, await historyRepository.hasSentToday(report) { return }
         if policy.severity != nil {
-            await notificationSession.enqueueOnce(key: report.deduplicationKey) { await notify(report) }
+            await notificationSession.enqueueOnce(key: report.deduplicationKey) { await notify(report, policy: policy) }
         }
         if policy.shouldDumpHTML {
             await dumpSession.enqueueOnce(key: report.deduplicationKey) { await uploadDump(sourceURL: report.sourceURL) }
@@ -45,21 +51,37 @@ struct QRCodeFailureReporter {
 
 private extension QRCodeFailureReporter {
     /// 실패하면 잠시 뒤 한 번만 다시 보냅니다.
-    func notify(_ report: QRCodeFailureReport) async -> Bool {
+    ///
+    /// - Returns: 더 시도할 필요가 없으면 `true`입니다. 거절된 알림은 다시 보내도 실패하므로 여기에 들어갑니다.
+    func notify(_ report: QRCodeFailureReport, policy: QRCodeFailureReportPolicy) async -> Bool {
         do {
-            try await reportRepository.send(report)
+            do {
+                try await reportRepository.send(report)
+            } catch {
+                guard let delay = Self.retryDelay(after: error) else { throw error }
+                Logger.network.notice("QR 실패 알림 재시도: \(error)")
+                try await clock.sleep(for: delay)
+                try await reportRepository.send(report)
+            }
+            if policy.isLimitedToOncePerDay { await historyRepository.markSent(report) }
             return true
-        } catch {
-            Logger.network.notice("QR 실패 알림 재시도: \(error)")
-        }
-
-        do {
-            try await clock.sleep(for: Self.retryDelay)
-            try await reportRepository.send(report)
+        } catch let QRCodeFailureReportError.rejected(statusCode) {
+            Logger.network.fault("QR 실패 알림 거절: 상태코드=\(statusCode). 웹훅 설정을 확인해야 합니다.")
             return true
         } catch {
             Logger.network.error("QR 실패 알림 발송 실패: \(error)")
             return false
+        }
+    }
+
+    /// 다시 보낼 때까지 기다릴 시간입니다. 다시 보내지 않을 오류이면 `nil`입니다.
+    static func retryDelay(after error: any Error) -> Duration? {
+        switch error as? QRCodeFailureReportError {
+        case .rejected: return nil
+        case let .rateLimited(retryAfter):
+            let delay = retryAfter ?? defaultRetryDelay
+            return delay <= maximumRetryDelay ? delay : nil
+        case nil: return defaultRetryDelay
         }
     }
 }

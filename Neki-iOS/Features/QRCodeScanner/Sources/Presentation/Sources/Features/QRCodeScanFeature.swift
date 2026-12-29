@@ -140,8 +140,7 @@ struct QRCodeScanFeature {
                 state.isWebViewPresented = false
                 Logger.presentation.error("웹뷰 다운로드 실패: \(error)")
                 // TODO: 토스트
-                guard let reason = webViewFailureReason(error) else { return .none }
-                return reportFailure(reason, state: state)
+                return reportWebViewFailure(error, state: state)
                 
                 // MARK: - Image Processing Logic
             case let .requestImageProcessing(imageData):
@@ -168,22 +167,43 @@ struct QRCodeScanFeature {
         }
     }
     
-    private func reportFailure(_ reason: QRParsingFailure.Reason, state: State) -> Effect<Action> {
+    private func reportFailure(
+        _ reason: QRParsingFailure.Reason,
+        at request: QRParsingFailure.FailedRequest? = nil,
+        state: State
+    ) -> Effect<Action> {
         guard let urlString = state.scannedURLString else { return .none }
         let user = state.user
-        return .run { _ in await qrScannerClient.reportFailure(urlString, reason, user) }
+        return .run { _ in await qrScannerClient.reportFailure(urlString, reason, request, user) }
     }
     
-    /// 웹뷰 오류 가운데 다운로드 실패로 볼 것만 원인으로 바꿉니다.
-    private func webViewFailureReason(_ error: Error) -> QRParsingFailure.Reason? {
+    /// 웹뷰 오류를 실패 원인으로 바꿔 알립니다. 알릴 원인인지는 알림 정책이 정합니다.
+    private func reportWebViewFailure(_ error: any Error, state: State) -> Effect<Action> {
+        if let downloadError = error as? WebViewImageDownloadError {
+            switch downloadError.cause {
+            case let .httpStatus(statusCode):
+                return reportFailure(.httpStatus(statusCode), at: .init(stage: .webViewImage, url: downloadError.url), state: state)
+            case let .transport(error):
+                return reportFailure(
+                    .init(transportError: error),
+                    at: .init(stage: .webViewImage, url: downloadError.url, transportError: error),
+                    state: state
+                )
+            }
+        }
+        if let urlError = error as? URLError {
+            return reportFailure(
+                .init(transportError: urlError),
+                at: .init(stage: .webViewPage, url: state.webViewURL, transportError: urlError),
+                state: state
+            )
+        }
+
         let nsError = error as NSError
         // 이미지 주소를 앱이 직접 내려받으려고 페이지 이동을 막아도 이 오류가 오므로 실패로 세지 않습니다.
         let isNavigationInterruptedByPolicy = nsError.domain == "WebKitErrorDomain" && nsError.code == 102
-        guard isNavigationInterruptedByPolicy == false else { return nil }
-        guard error is URLError || error is CancellationError else { return .webViewDownloadFailed }
-        
-        let reason = QRParsingFailure.Reason(transportError: error)
-        return reason == .offline || reason == .cancelled ? nil : .webViewDownloadFailed
+        guard isNavigationInterruptedByPolicy == false else { return .none }
+        return reportFailure(.webViewDownloadFailed(domain: nsError.domain, code: nsError.code), state: state)
     }
     
     private func handleError(_ error: Error, state: inout State) -> Effect<Action> {

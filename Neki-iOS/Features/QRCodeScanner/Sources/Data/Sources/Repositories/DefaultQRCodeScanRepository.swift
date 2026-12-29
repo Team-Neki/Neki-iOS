@@ -28,10 +28,10 @@ struct DefaultQRCodeScanRepository: QRCodeScanRepository {
     
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         guard qrCodeURL.host() != nil else {
-            throw QRParsingFailure(brand: nil, reason: .invalidURL, guidance: .invalidURL)
+            throw QRParsingFailure(brand: nil, reason: .invalidURL, request: nil, guidance: .invalidURL)
         }
         guard let strategy = strategy(for: qrCodeURL) else {
-            throw QRParsingFailure(brand: nil, reason: .unsupportedBrand, guidance: .unsupportedBrand)
+            throw QRParsingFailure(brand: nil, reason: .unsupportedBrand, request: nil, guidance: .unsupportedBrand)
         }
 
         let parsedResult = try await strategy.parse(qrCodeURL)

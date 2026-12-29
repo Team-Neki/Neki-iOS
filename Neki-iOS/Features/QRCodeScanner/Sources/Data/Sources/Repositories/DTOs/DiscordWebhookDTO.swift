@@ -42,14 +42,19 @@ extension DiscordWebhookDTO.Request {
 
     init(report: QRCodeFailureReport, appDescription: String = Self.currentAppDescription) {
         let needsReview = QRCodeFailureReportPolicy(reason: report.reason).severity == .needsReview
-        let fields = [
+        var fields = [
             Field(name: "🍎 Platform", value: "iOS", inline: true),
             Field(name: "📱 App", value: appDescription, inline: true),
-            Field(name: "👤 User ID", value: "\(report.userID)", inline: true),
             Field(name: "🏷️ Brand", value: report.brand?.description ?? "미등록", inline: true),
             Field(name: "🔎 Reason", value: report.reason.code, inline: true),
             Field(name: "🌐 Host", value: report.sourceURL.host() ?? "Unknown Host", inline: true)
         ]
+        if let request = report.request {
+            fields.append(Field(name: "📍 Failed Request", value: "\(request.stage) / \(request.host ?? "-")", inline: true))
+        }
+        if let userID = report.userID {
+            fields.append(Field(name: "👤 User ID", value: "\(userID)", inline: true))
+        }
 
         self.init(embeds: [
             Embed(
@@ -89,7 +94,7 @@ private extension QRParsingFailure.Reason {
         case .unsupportedBrand: return "🚨 미지원 QR 코드 스캔 감지"
         case .unreachableHost: return "🚨 지원 브랜드 접속 불가"
         case .webViewDownloadFailed, .imageProcessingFailed: return "🚨 QR 사진 저장 실패"
-        case .httpStatus, .contentUnavailable, .timedOut: return "⚠️ QR 다운로드 확인 필요"
+        case .httpStatus, .contentUnavailable, .timedOut, .requestFailed: return "⚠️ QR 다운로드 확인 필요"
         default: return "🚨 QR 파싱 실패"
         }
     }
@@ -102,9 +107,11 @@ private extension QRParsingFailure.Reason {
         case .invalidImage: return "내려받은 데이터가 이미지가 아닙니다. 이미지 주소가 바뀌었을 수 있습니다."
         case .contentUnavailable: return "서버가 사진이 없다고 응답했습니다. 만료일 수 있습니다."
         case .httpStatus: return "서버가 오류를 응답했습니다. 만료이거나 주소 규칙이 바뀌었을 수 있습니다."
-        case .unreachableHost: return "호스트에 접속할 수 없습니다. 도메인이 바뀌었거나 종료되었을 수 있습니다."
+        case .unreachableHost: return "실패한 요청의 호스트에 접속할 수 없습니다. 도메인이 바뀌었거나 종료되었을 수 있습니다."
+        case .requestFailed: return "요청이 실패했습니다. 오류 코드를 확인해 주세요."
         case .timedOut: return "응답 시간이 초과되었습니다."
         case .offline: return "네트워크에 연결되어 있지 않습니다."
+        case .networkRestricted: return "기기 설정이나 상태 때문에 통신할 수 없습니다."
         case .cancelled: return "요청이 취소되었습니다."
         case .webViewRequired: return "웹뷰로 받는 브랜드입니다."
         case .webViewDownloadFailed: return "웹뷰에서 사진을 내려받지 못했습니다."
@@ -116,6 +123,8 @@ private extension QRParsingFailure.Reason {
         switch self {
         case let .httpStatus(statusCode): return "httpStatus (\(statusCode))"
         case let .unreachableHost(code): return "unreachableHost (URLError \(code.rawValue))"
+        case let .requestFailed(code): return "requestFailed (URLError \(code.rawValue))"
+        case let .webViewDownloadFailed(domain, code): return "webViewDownloadFailed (\(domain) \(code))"
         default: return "\(self)"
         }
     }

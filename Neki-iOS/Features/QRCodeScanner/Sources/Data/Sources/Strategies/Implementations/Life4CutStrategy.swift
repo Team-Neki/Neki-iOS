@@ -28,7 +28,11 @@ struct Life4CutStrategy: QRCodeParsingStrategy {
             (_, response) = try await session.data(for: request, delegate: nil)
         } catch {
             Logger.network.error("초기 연결 실패: \(error.localizedDescription)")
-            throw failure(.init(transportError: error), showing: .networkError(.networkFail))
+            throw failure(
+                .init(transportError: error),
+                at: .init(stage: .page, url: qrCodeURL, transportError: error),
+                showing: .networkError(.networkFail)
+            )
         }
         
         guard let httpResponse = response as? HTTPURLResponse,
@@ -39,13 +43,13 @@ struct Life4CutStrategy: QRCodeParsingStrategy {
               let folderPath = components.queryItems?.first(where: { $0.name == "folderPath" })?.value
         else {
             Logger.domain.warning("파라미터 추출 실패. 웹뷰 폴백 시도.")
-            throw failure(missingContentReason(in: response), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         let imageSourceURLString = "https://\(bucket).s3.\(region).amazonaws.com\(folderPath)/image.jpg"
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("S3 URL 생성 불가. 웹뷰 폴백 시도.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         var imageRequest = URLRequest(url: imageSourceURL)

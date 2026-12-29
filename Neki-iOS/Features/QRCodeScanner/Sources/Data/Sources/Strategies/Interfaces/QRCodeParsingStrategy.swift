@@ -24,20 +24,25 @@ extension QRCodeParsingStrategy {
 // MARK: - QRCodeParsingStrategy + Failure
 
 extension QRCodeParsingStrategy {
-    func failure(_ reason: QRParsingFailure.Reason, showing guidance: QRParseError) -> QRParsingFailure {
-        QRParsingFailure(brand: brand, reason: reason, guidance: guidance)
+    func failure(
+        _ reason: QRParsingFailure.Reason,
+        at request: QRParsingFailure.FailedRequest? = nil,
+        showing guidance: QRParseError
+    ) -> QRParsingFailure {
+        QRParsingFailure(brand: brand, reason: reason, request: request, guidance: guidance)
     }
 
     /// 페이지 요청이 실패한 경우입니다. 연결이 끊겼을 때만 네트워크 오류로 안내합니다.
-    func requestFailure(_ error: any Error, showing guidance: QRParseError) -> QRParsingFailure {
+    func requestFailure(_ error: any Error, requesting url: URL, showing guidance: QRParseError) -> QRParsingFailure {
         let reason = QRParsingFailure.Reason(transportError: error)
-        return failure(reason, showing: reason == .offline ? .networkError(.networkFail) : guidance)
+        let request = QRParsingFailure.FailedRequest(stage: .page, url: url, transportError: error)
+        return failure(reason, at: request, showing: reason == .offline ? .networkError(.networkFail) : guidance)
     }
 
-    /// 페이지에서 필요한 값을 찾지 못한 원인입니다. 오류 페이지를 받았다면 구조가 바뀐 것이 아니므로 상태 코드를 남깁니다.
-    func missingContentReason(in response: URLResponse) -> QRParsingFailure.Reason {
-        guard let statusCode = response.failedStatusCode else { return .unexpectedStructure }
-        return .httpStatus(statusCode)
+    /// 페이지에서 필요한 값을 찾지 못한 경우입니다. 오류 페이지를 받았다면 구조가 바뀐 것이 아니므로 상태 코드를 남깁니다.
+    func missingContentFailure(in response: URLResponse, showing guidance: QRParseError) -> QRParsingFailure {
+        let reason = response.failedStatusCode.map(QRParsingFailure.Reason.httpStatus) ?? .unexpectedStructure
+        return failure(reason, at: .init(stage: .page, url: response.url), showing: guidance)
     }
 }
 
@@ -49,8 +54,7 @@ extension QRCodeParsingStrategy {
     func downloadImage(
         for request: URLRequest,
         using session: URLSessionProtocol,
-        showingOnHTTPError httpErrorGuidance: QRParseError,
-        showingOnTransportError transportErrorGuidance: QRParseError = .imageDownloadFailed
+        showingOnHTTPError httpErrorGuidance: QRParseError
     ) async throws(QRParsingFailure) -> Data {
         let data: Data
         let response: URLResponse
@@ -58,12 +62,20 @@ extension QRCodeParsingStrategy {
             (data, response) = try await session.data(for: request, delegate: nil)
         } catch {
             Logger.network.warning("\(brand.description) 이미지 요청 실패: \(error.localizedDescription)")
-            throw failure(.init(transportError: error), showing: transportErrorGuidance)
+            throw failure(
+                .init(transportError: error),
+                at: .init(stage: .image, url: request.url, transportError: error),
+                showing: .imageDownloadFailed
+            )
         }
 
         if let statusCode = response.failedStatusCode {
             Logger.network.warning("\(brand.description) 이미지 다운로드 실패 (상태코드: \(statusCode))")
-            throw failure(.httpStatus(statusCode), showing: httpErrorGuidance)
+            throw failure(
+                .httpStatus(statusCode),
+                at: .init(stage: .image, url: response.url ?? request.url),
+                showing: httpErrorGuidance
+            )
         }
         return data
     }

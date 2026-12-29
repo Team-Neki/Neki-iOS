@@ -29,12 +29,12 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
             (htmlData, response) = try await session.data(for: request, delegate: nil)
         } catch {
             Logger.network.error("모노맨션 HTML 요청 실패: \(error.localizedDescription)")
-            throw requestFailure(error, showing: .fallbackToWebView(qrCodeURL))
+            throw requestFailure(error, requesting: qrCodeURL, showing: .fallbackToWebView(qrCodeURL))
         }
         
         guard let htmlString = String(data: htmlData, encoding: .utf8) else {
             Logger.domain.warning("모노맨션 HTML 문자열 변환 실패.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         let pattern = #"href\s*=\s*["'](https://[^"']*ncloudstorage\.com[^"']+\.jpg(?:\?[^"']*)?)["']"#
@@ -47,7 +47,7 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
               let range = Range(match.range(at: 1), in: htmlString)
         else {
             Logger.domain.warning("모노맨션 이미지 URL 추출 실패. 웹뷰 폴백.")
-            throw failure(missingContentReason(in: response), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         let imageSourceURLString = String(htmlString[range])
@@ -55,7 +55,7 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
         
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("모노맨션 이미지 URL 생성 실패.")
-            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
         }
         
         let data = try await downloadImage(

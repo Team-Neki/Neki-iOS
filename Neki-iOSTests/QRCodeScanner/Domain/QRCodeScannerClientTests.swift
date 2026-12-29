@@ -272,9 +272,10 @@ struct QRCodeScannerClientTests {
         #expect(Set(await reportRepository.reports.map(\.request?.stage)) == [.image, .page])
     }
 
-    @Test("만료로 보이는 실패는 앱을 다시 실행해도 하루 한 번만 알린다")
+    @Test("만료로 보이는 실패는 앱을 다시 실행해도 알림과 dump를 하루 한 번만 보낸다")
     func expiredFailure_reportsOncePerDay() async {
         let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository()
         let historyRepository = InMemoryHistoryRepository()
         let scanRepository = FailingScanRepository { url in
             guard url.lastPathComponent == "expired" else { return FailingScanRepository.unsupportedBrand }
@@ -283,7 +284,7 @@ struct QRCodeScannerClientTests {
         func makeRelaunchedClient() -> QRScannerClient {
             makeClient(
                 scanRepository: scanRepository,
-                dumpRepository: RecordingDumpRepository(),
+                dumpRepository: dumpRepository,
                 reportRepository: reportRepository,
                 historyRepository: historyRepository
             )
@@ -298,6 +299,8 @@ struct QRCodeScannerClientTests {
 
         #expect(await reportRepository.waitForReportCount(2))
         #expect(await reportRepository.reports.map(\.reason) == [.httpStatus(404), .unsupportedBrand])
+        #expect(await dumpRepository.waitForUploadCount(2))
+        #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["expired", "sentinel"])
     }
 
     @Test("알림을 보낸 뒤 dump만 실패했으면 같은 날 dump만 다시 시도한다")

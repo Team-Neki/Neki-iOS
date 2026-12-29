@@ -15,10 +15,6 @@ protocol QRCodeParsingStrategy {
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult
 }
 
-extension QRCodeParsingStrategy {
-    func canHandle(host: String) -> Bool { brand.supports(host: host) }
-}
-
 
 // MARK: - QRCodeParsingStrategy + Failure
 

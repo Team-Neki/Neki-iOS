@@ -16,6 +16,16 @@ struct DefaultQRCodeScanRepositoryTests {
         let httpErrorGuidance: Guidance
     }
 
+    struct TwoStepSample: Sendable {
+        let brand: QRCodeBrand
+        let urlString: String
+        var pageRedirectURLString: String?
+        var pageBody = ""
+        let imageHost: String
+        let httpErrorGuidance: Guidance
+        let offlineGuidance: Guidance
+    }
+
     enum Guidance: Sendable {
         case expired
         case webView
@@ -59,6 +69,76 @@ struct DefaultQRCodeScanRepositoryTests {
 
         #expect(failure.reason == .invalidImage)
         #expect(Guidance(failure.guidance) == .webView)
+    }
+
+    /// 페이지나 API로 이미지 주소를 찾는 브랜드입니다.
+    static let twoStepBrands = [
+        TwoStepSample(
+            brand: .life4cut,
+            urlString: "https://api.life4cut.net/id",
+            pageRedirectURLString: "https://download.life4cut.net/?bucket=photo&region=ap-northeast-2&folderPath=/id",
+            imageHost: "photo.s3.ap-northeast-2.amazonaws.com",
+            httpErrorGuidance: .expired,
+            offlineGuidance: .expired
+        ),
+        TwoStepSample(
+            brand: .photogray,
+            urlString: "https://pgshort.aprd.io/id",
+            pageRedirectURLString: "https://photogray.example/?id=\(Data("sessionId=id".utf8).base64EncodedString())",
+            imageHost: "pg-qr-resource.aprd.io",
+            httpErrorGuidance: .expired,
+            offlineGuidance: .expired
+        ),
+        TwoStepSample(
+            brand: .monoMansion,
+            urlString: "https://qr.mono-mansion.com/id",
+            pageBody: #"<a href="https://kr.object.ncloudstorage.com/photo/id.jpg">"#,
+            imageHost: "kr.object.ncloudstorage.com",
+            httpErrorGuidance: .webView,
+            offlineGuidance: .expired
+        ),
+        TwoStepSample(
+            brand: .auraPic,
+            urlString: "https://pos.aurapic.co.kr/?s=id",
+            pageBody: #"{"result":true,"datas":[{"urlFolderPath":"/id"}]}"#,
+            imageHost: "pos.aurapic.co.kr",
+            httpErrorGuidance: .expired,
+            offlineGuidance: .network
+        )
+    ]
+
+    @Test("이미지 단계의 HTTP 오류는 이미지 호스트를 남기고 브랜드별 안내를 유지한다", arguments: twoStepBrands)
+    func imageHTTPError_keepsImageHostAndGuidance(sample: TwoStepSample) async throws {
+        let failure = try await failure(for: sample) { .http(statusCode: 403) }
+
+        #expect(failure.brand == sample.brand)
+        #expect(failure.reason == .httpStatus(403))
+        #expect(failure.request == .init(stage: .image, host: sample.imageHost))
+        #expect(Guidance(failure.guidance) == sample.httpErrorGuidance)
+    }
+
+    @Test("이미지 단계에서 연결이 끊기면 브랜드별 안내를 유지한다", arguments: twoStepBrands)
+    func imageOffline_keepsGuidance(sample: TwoStepSample) async throws {
+        let failure = try await failure(for: sample) { .error(URLError(.notConnectedToInternet)) }
+
+        #expect(failure.reason == .offline)
+        #expect(Guidance(failure.guidance) == sample.offlineGuidance)
+    }
+
+    @Test("페이지 호스트에 접속할 수 없으면 페이지 요청의 실패로 남긴다", arguments: twoStepBrands)
+    func pageUnreachable_keepsPageHost(sample: TwoStepSample) async throws {
+        let failure = try await failure(for: sample.urlString) { _ in .error(URLError(.cannotFindHost)) }
+
+        #expect(failure.reason == .unreachableHost(.cannotFindHost))
+        #expect(failure.request?.stage == .page)
+        #expect(Guidance(failure.guidance) == (sample.brand == .life4cut ? .network : .webView))
+    }
+
+    @Test("QR 호스트와 이미지 호스트가 다르면 실패한 이미지 호스트를 남긴다")
+    func unreachableImageHost_isRecorded() async throws {
+        let failure = try await failure(for: "https://imagenetworks.web.app/v/id") { _ in .error(URLError(.cannotFindHost)) }
+
+        #expect(failure.request == .init(stage: .image, host: "photosignature-asset-cdn.photosignature.workers.dev"))
     }
 
     @Test("페이지에서 값을 찾지 못하면 구조 변경으로 분류한다", arguments: [
@@ -125,6 +205,17 @@ struct DefaultQRCodeScanRepositoryTests {
 // MARK: - Helpers
 
 private extension DefaultQRCodeScanRepositoryTests {
+    /// 페이지 요청은 성공하고 이미지 요청만 `imageResponse`로 응답했을 때의 실패입니다.
+    func failure(
+        for sample: TwoStepSample,
+        imageResponse: @escaping @Sendable () -> URLSessionStub.Response
+    ) async throws -> QRParsingFailure {
+        try await failure(for: sample.urlString) { request in
+            guard request.url?.pathExtension != "jpg" else { return imageResponse() }
+            return .http(body: sample.pageBody, redirectedTo: sample.pageRedirectURLString)
+        }
+    }
+
     func failure(
         for urlString: String,
         response: @escaping @Sendable (URLRequest) -> URLSessionStub.Response
@@ -158,7 +249,7 @@ private extension DefaultQRCodeScanRepositoryTests.Guidance {
 /// 요청마다 정해 둔 응답이나 오류를 돌려주는 대역입니다.
 private struct URLSessionStub: URLSessionProtocol {
     enum Response {
-        case http(statusCode: Int = 200, body: String = "")
+        case http(statusCode: Int = 200, body: String = "", redirectedTo: String? = nil)
         case error(URLError)
     }
 
@@ -168,8 +259,8 @@ private struct URLSessionStub: URLSessionProtocol {
         switch response(request) {
         case let .error(error):
             throw error
-        case let .http(statusCode, body):
-            guard let url = request.url,
+        case let .http(statusCode, body, redirectedURLString):
+            guard let url = redirectedURLString.flatMap(URL.init(string:)) ?? request.url,
                   let httpResponse = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil)
             else { throw URLError(.badURL) }
             return (Data(body.utf8), httpResponse)

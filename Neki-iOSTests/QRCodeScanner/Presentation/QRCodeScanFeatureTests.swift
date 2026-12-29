@@ -62,18 +62,44 @@ struct QRCodeScanFeatureTests {
         let reports = await reportedFailures(afterWebViewError: QRParseError.parsingFailed)
 
         #expect(reports.map(\.urlString) == [Self.qrCodeString])
-        #expect(reports.map(\.reason) == [.webViewDownloadFailed])
+        #expect(reports.map(\.reason) == [
+            .webViewDownloadFailed(
+                domain: (QRParseError.parsingFailed as NSError).domain,
+                code: (QRParseError.parsingFailed as NSError).code
+            )
+        ])
     }
 
-    @Test("고장이 아닌 웹뷰 오류는 알리지 않는다", arguments: [
-        NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet),
-        NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled),
-        NSError(domain: "WebKitErrorDomain", code: 102)
-    ])
-    func webViewInterrupted_doesNotReport(error: NSError) async {
-        let reports = await reportedFailures(afterWebViewError: error)
+    @Test("이미지 주소를 직접 내려받으려고 막은 페이지 이동은 알리지 않는다")
+    func navigationInterruptedByPolicy_doesNotReport() async {
+        let reports = await reportedFailures(afterWebViewError: NSError(domain: "WebKitErrorDomain", code: 102))
 
         #expect(reports.isEmpty)
+    }
+
+    @Test("웹뷰에서 고른 이미지의 HTTP 오류는 상태 코드와 이미지 호스트를 알린다")
+    func webViewImageHTTPError_reportsStatusCode() async throws {
+        let url = try #require(URL(string: "https://cdn.example.com/photo.jpg"))
+        let reports = await reportedFailures(afterWebViewError: WebViewImageDownloadError(url: url, cause: .httpStatus(404)))
+
+        #expect(reports.map(\.reason) == [.httpStatus(404)])
+        #expect(reports.map(\.request) == [.init(stage: .webViewImage, host: "cdn.example.com")])
+    }
+
+    @Test("웹뷰의 통신 오류는 전략의 통신 오류와 같은 원인으로 분류한다")
+    func webViewTransportError_isClassified() async throws {
+        let url = try #require(URL(string: "https://cdn.example.com/photo.jpg"))
+        let pageReports = await reportedFailures(
+            afterWebViewError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost)
+        )
+        let imageReports = await reportedFailures(
+            afterWebViewError: WebViewImageDownloadError(url: url, cause: .transport(URLError(.timedOut)))
+        )
+
+        #expect(pageReports.map(\.reason) == [.unreachableHost(.cannotFindHost)])
+        #expect(pageReports.map(\.request) == [.init(stage: .webViewPage, host: "photoism.example")])
+        #expect(imageReports.map(\.reason) == [.timedOut])
+        #expect(imageReports.map(\.request) == [.init(stage: .webViewImage, host: "cdn.example.com")])
     }
 
     @Test("받은 사진을 처리하지 못하면 알린다")
@@ -84,14 +110,14 @@ struct QRCodeScanFeatureTests {
         } withDependencies: {
             $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
             $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
-            $0.qrScannerClient.reportFailure = { urlString, reason, _ in
-                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason)) }
+            $0.qrScannerClient.reportFailure = { urlString, reason, request, _ in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
             }
         }
 
         await store.send(.codeScanned(Self.qrCodeString)).finish()
 
-        #expect(reports.value == [ReportedFailure(urlString: Self.qrCodeString, reason: .imageProcessingFailed)])
+        #expect(reports.value == [ReportedFailure(urlString: Self.qrCodeString, reason: .imageProcessingFailed, request: nil)])
         #expect(store.isLoading == false)
     }
 }
@@ -103,6 +129,7 @@ private extension QRCodeScanFeatureTests {
     struct ReportedFailure: Equatable {
         let urlString: String
         let reason: QRParsingFailure.Reason
+        let request: QRParsingFailure.FailedRequest?
     }
 
     static let qrCodeString = "https://photoism.example/qr"
@@ -116,8 +143,8 @@ private extension QRCodeScanFeatureTests {
             $0.qrScannerClient.parse = { urlString, _ in
                 throw QRParseError.fallbackToWebView(try #require(URL(string: urlString)))
             }
-            $0.qrScannerClient.reportFailure = { urlString, reason, _ in
-                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason)) }
+            $0.qrScannerClient.reportFailure = { urlString, reason, request, _ in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
             }
         }
 

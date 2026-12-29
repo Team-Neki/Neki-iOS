@@ -10,7 +10,7 @@ import os
 import UniformTypeIdentifiers
 
 public enum QRCodeScannerEndpoint {
-    case notifyUnsupportedBrand(url: URL, user: User)
+    case notifyFailure(QRCodeFailureReport)
     case issueDumpUploadTicket
 }
 
@@ -20,7 +20,7 @@ public enum QRCodeScannerEndpoint {
 extension QRCodeScannerEndpoint: Endpoint {
     public var baseURL: String {
         switch self {
-        case .notifyUnsupportedBrand:
+        case .notifyFailure:
             guard let webhookURLString = Bundle.main.infoDictionary?["QR_WEBHOOK_URL"] as? String else {
                 Logger.data.fault("QR_WEBHOOK_URL을 번들에서 찾을 수 없음.")
                 return ""
@@ -37,40 +37,42 @@ extension QRCodeScannerEndpoint: Endpoint {
     
     public var path: String {
         switch self {
-        case .notifyUnsupportedBrand: return ""
+        case .notifyFailure: return ""
         case .issueDumpUploadTicket: return "media/qr-dumps/upload"
         }
     }
     
     public var method: HTTPMethodType {
         switch self {
-        case .notifyUnsupportedBrand, .issueDumpUploadTicket: return .post
+        case .notifyFailure, .issueDumpUploadTicket: return .post
         }
     }
     
     public var authorizationType: AuthorizationType {
         switch self {
         case .issueDumpUploadTicket: return .bearer
-        case .notifyUnsupportedBrand: return .none
+        case .notifyFailure: return .none
         }
     }
     
     public var contentType: HTTPContentType {
         switch self {
-        case .notifyUnsupportedBrand, .issueDumpUploadTicket: return .json
+        case .notifyFailure, .issueDumpUploadTicket: return .json
         }
     }
     
     public var body: (any Encodable)? {
         switch self {
-        case let .notifyUnsupportedBrand(url, user): return DiscordWebhookDTO.Request(unsupportedURL: url, user: user)
+        case let .notifyFailure(report): return DiscordWebhookDTO.Request(report: report)
         case .issueDumpUploadTicket: return nil
         }
     }
 
     public var networkLogPolicy: NetworkLogPolicy {
         switch self {
-        case .notifyUnsupportedBrand, .issueDumpUploadTicket: return .standard
+        // 웹훅 주소의 마지막 칸과 본문의 QR 주소는 비밀 값이라 로그에 남기지 않습니다.
+        case .notifyFailure: return .metadataOnlyHidingLastPath
+        case .issueDumpUploadTicket: return .standard
         }
     }
 }

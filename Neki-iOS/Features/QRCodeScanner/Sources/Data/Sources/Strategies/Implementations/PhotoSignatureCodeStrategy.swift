@@ -11,6 +11,7 @@ import os
 struct PhotoSignatureCodeStrategy: QRCodeParsingStrategy {
     private let session: URLSessionProtocol
 
+    var brand: QRCodeBrand { .photosignatureCode }
     var strategyType: ParsingStrategyType { .native }
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
@@ -19,37 +20,27 @@ struct PhotoSignatureCodeStrategy: QRCodeParsingStrategy {
         QRCodeBrand.photosignatureCode.hostKeywords.contains { normalizedHost.contains($0) }
     }
 
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("포토시그니처 CODE 파싱 시도: \(qrCodeURL.absoluteString)")
 
         guard let sessionID = sessionID(from: qrCodeURL) else {
             Logger.domain.warning("포토시그니처 CODE URL에서 sessionID 추출 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
         guard let imageSourceURL = URL(
             string: "https://photosignature-asset-cdn.photosignature.workers.dev/sessions/\(sessionID)/final.jpg"
         ) else {
             Logger.domain.error("포토시그니처 CODE 이미지 URL 생성 실패.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
-        do {
-            let (data, response) = try await session.data(for: URLRequest(url: imageSourceURL), delegate: nil)
-
-            if let httpResponse = response as? HTTPURLResponse,
-               (200..<300).contains(httpResponse.statusCode) == false {
-                Logger.domain.notice("포토시그니처 CODE 이미지 다운로드 에러. 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-
-            return ParsedQRResult(brand: .photosignatureCode, originalImage: data)
-        } catch let error as QRParseError {
-            throw error
-        } catch {
-            Logger.network.warning("포토시그니처 CODE 이미지 없음(404 등). 만료 확인.")
-            throw .imageDownloadFailed
-        }
+        let data = try await downloadImage(
+            for: URLRequest(url: imageSourceURL),
+            using: session,
+            showingOnHTTPError: .fallbackToWebView(qrCodeURL)
+        )
+        return ParsedQRResult(brand: brand, originalImage: data)
     }
 }
 

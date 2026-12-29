@@ -18,13 +18,14 @@ struct AuraPicStrategy: QRCodeParsingStrategy {
 
     private let session: URLSessionProtocol
 
+    var brand: QRCodeBrand { .auraPic }
     var strategyType: ParsingStrategyType { .native }
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
     func canHandle(normalizedHost: String) -> Bool { QRCodeBrand.auraPic.hostKeywords.contains { normalizedHost.contains($0) } }
 
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("아우라픽 파싱 시도: \(qrCodeURL.absoluteString)")
 
         guard let urlCode = URLComponents(url: qrCodeURL, resolvingAgainstBaseURL: false)?
@@ -34,13 +35,13 @@ struct AuraPicStrategy: QRCodeParsingStrategy {
               urlCode.isEmpty == false
         else {
             Logger.domain.warning("아우라픽 QR 토큰 추출 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
         let shootData = try await fetchShootData(urlCode: urlCode, qrCodeURL: qrCodeURL)
         let imageSourceURL = try imageSourceURL(from: shootData.urlFolderPath, qrCodeURL: qrCodeURL)
         let imageData = try await fetchImage(from: imageSourceURL)
-        return ParsedQRResult(brand: .auraPic, originalImage: imageData)
+        return ParsedQRResult(brand: brand, originalImage: imageData)
     }
 }
 
@@ -51,65 +52,62 @@ private extension AuraPicStrategy {
     func fetchShootData(
         urlCode: String,
         qrCodeURL: URL
-    ) async throws(QRParseError) -> AuraPicShootDataDTO.Item {
+    ) async throws(QRParsingFailure) -> AuraPicShootDataDTO.Item {
         guard let endpointURL = makeURL(path: Constants.shootDataPath) else {
             Logger.domain.error("아우라픽 촬영 데이터 API URL 생성 실패.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["urlCode": urlCode])
 
+        let data: Data
+        let response: URLResponse
         do {
-            request.httpBody = try JSONEncoder().encode(["urlCode": urlCode])
-            let (data, response) = try await session.data(for: request, delegate: nil)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200..<300).contains(httpResponse.statusCode)
-            else {
-                Logger.network.warning("아우라픽 촬영 데이터 조회 실패. 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-
-            let decodedResponse = try JSONDecoder().decode(AuraPicShootDataDTO.Response.self, from: data)
-            guard decodedResponse.result else {
-                Logger.domain.notice("아우라픽 촬영 데이터 조회 결과 없음. 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-            guard let shootData = decodedResponse.datas?.first else {
-                Logger.data.error("아우라픽 촬영 데이터 응답 누락. 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-            return shootData
-        } catch let error as QRParseError {
-            throw error
-        } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost].contains(error.code) {
-            throw .networkError(.networkFail)
+            (data, response) = try await session.data(for: request, delegate: nil)
         } catch {
-            Logger.network.error("아우라픽 촬영 데이터 파싱 실패: \(error.localizedDescription)")
-            throw .fallbackToWebView(qrCodeURL)
+            Logger.network.error("아우라픽 촬영 데이터 조회 실패: \(error.localizedDescription)")
+            throw requestFailure(error, showing: .fallbackToWebView(qrCodeURL))
         }
+
+        guard let httpResponse = response as? HTTPURLResponse,
+              (200..<300).contains(httpResponse.statusCode),
+              let decodedResponse = try? JSONDecoder().decode(AuraPicShootDataDTO.Response.self, from: data)
+        else {
+            Logger.network.warning("아우라픽 촬영 데이터 응답 해석 실패. 웹뷰 폴백.")
+            throw failure(missingContentReason(in: response), showing: .fallbackToWebView(qrCodeURL))
+        }
+        guard decodedResponse.result else {
+            Logger.domain.notice("아우라픽 촬영 데이터 조회 결과 없음. 웹뷰 폴백.")
+            throw failure(.contentUnavailable, showing: .fallbackToWebView(qrCodeURL))
+        }
+        guard let shootData = decodedResponse.datas?.first else {
+            Logger.data.error("아우라픽 촬영 데이터 응답 누락. 웹뷰 폴백.")
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
+        }
+        return shootData
     }
 
-    func fetchImage(from imageSourceURL: URL) async throws(QRParseError) -> Data {
+    func fetchImage(from imageSourceURL: URL) async throws(QRParsingFailure) -> Data {
+        let data: Data
         do {
-            let (data, response) = try await session.data(for: URLRequest(url: imageSourceURL), delegate: nil)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200..<300).contains(httpResponse.statusCode),
-                  data.isEmpty == false
-            else {
-                Logger.network.warning("아우라픽 이미지 다운로드 실패 또는 만료.")
-                throw QRParseError.imageDownloadFailed
-            }
-            return data
-        } catch let error as QRParseError {
-            throw error
-        } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost].contains(error.code) {
-            throw .networkError(.networkFail)
+            data = try await downloadImage(
+                for: URLRequest(url: imageSourceURL),
+                using: session,
+                showingOnHTTPError: .imageDownloadFailed
+            )
         } catch {
-            Logger.network.warning("아우라픽 이미지 다운로드 실패: \(error.localizedDescription)")
-            throw .imageDownloadFailed
+            // 연결이 끊긴 경우에만 네트워크 오류로 안내합니다.
+            guard error.reason == .offline else { throw error }
+            throw failure(.offline, showing: .networkError(.networkFail))
         }
+        guard data.isEmpty == false else {
+            Logger.network.warning("아우라픽 이미지 응답이 비어 있음.")
+            throw failure(.invalidImage, showing: .imageDownloadFailed)
+        }
+        return data
     }
 }
 
@@ -117,20 +115,20 @@ private extension AuraPicStrategy {
 // MARK: - AuraPicStrategy + URL Construction
 
 private extension AuraPicStrategy {
-    func imageSourceURL(from folderPath: String, qrCodeURL: URL) throws(QRParseError) -> URL {
+    func imageSourceURL(from folderPath: String, qrCodeURL: URL) throws(QRParsingFailure) -> URL {
         let pathComponents = folderPath.split(separator: "/")
         guard folderPath.hasPrefix("/"),
               pathComponents.isEmpty == false,
               pathComponents.contains("..") == false
         else {
             Logger.domain.error("아우라픽 이미지 경로 검증 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
         let imagePath = "\(Constants.imageBasePath)\(folderPath)/\(Constants.imageFileName)"
         guard let imageSourceURL = makeURL(path: imagePath) else {
             Logger.domain.error("아우라픽 이미지 URL 생성 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
         return imageSourceURL
     }

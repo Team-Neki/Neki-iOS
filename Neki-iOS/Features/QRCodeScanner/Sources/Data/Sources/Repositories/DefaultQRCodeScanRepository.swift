@@ -6,14 +6,10 @@
 //
 
 import Foundation
-import Dependencies
 import ImageIO
-import os
 
 struct DefaultQRCodeScanRepository: QRCodeScanRepository {
     private let strategies: [QRCodeParsingStrategy]
-    
-    @Dependency(\.networkProvider) private var networkProvider
 
     init(session: URLSessionProtocol = URLSession.shared) {
         strategies = [
@@ -30,26 +26,30 @@ struct DefaultQRCodeScanRepository: QRCodeScanRepository {
         ]
     }
     
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
-        guard let host = qrCodeURL.host() else { throw .invalidURL }
-        
-        for strategy in strategies {
-            guard strategy.canHandle(host: host) else { continue }
-            let parsedResult = try await strategy.parse(qrCodeURL)
-            guard isValidImageData(parsedResult.originalImage) else { throw .fallbackToWebView(qrCodeURL) }
-            return parsedResult
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
+        guard qrCodeURL.host() != nil else {
+            throw QRParsingFailure(brand: nil, reason: .invalidURL, guidance: .invalidURL)
         }
-        
-        throw .unsupportedBrand
+        guard let strategy = strategy(for: qrCodeURL) else {
+            throw QRParsingFailure(brand: nil, reason: .unsupportedBrand, guidance: .unsupportedBrand)
+        }
+
+        let parsedResult = try await strategy.parse(qrCodeURL)
+        guard isValidImageData(parsedResult.originalImage) else {
+            throw strategy.failure(.invalidImage, showing: .fallbackToWebView(qrCodeURL))
+        }
+        return parsedResult
     }
 
-    func notifyUnsupportedBrand(url: URL, user: User) async throws {
-        let endpoint = QRCodeScannerEndpoint.notifyUnsupportedBrand(url: url, user: user)
-        try await networkProvider.requestVoid(endpoint: endpoint)
-    }
+    func brand(for qrCodeURL: URL) -> QRCodeBrand? { strategy(for: qrCodeURL)?.brand }
 }
 
 private extension DefaultQRCodeScanRepository {
+    func strategy(for qrCodeURL: URL) -> QRCodeParsingStrategy? {
+        guard let host = qrCodeURL.host() else { return nil }
+        return strategies.first { $0.canHandle(host: host) }
+    }
+
     func isValidImageData(_ data: Data) -> Bool {
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let imageSource = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),

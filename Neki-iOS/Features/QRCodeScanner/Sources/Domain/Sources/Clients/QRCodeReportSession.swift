@@ -7,9 +7,13 @@
 
 import Foundation
 
-/// 같은 실패를 앱 실행당 한 번만 처리합니다.
+/// 같은 실패를 앱 실행당 한 번만 처리합니다. 키에 날짜가 있으면 날마다 한 번 처리합니다.
 actor QRCodeReportSession {
-    typealias Key = QRCodeFailureReport.DeduplicationKey
+    struct Key: Hashable, Sendable {
+        let failure: QRCodeFailureReport.DeduplicationKey
+        /// 하루 한 번으로 제한하는 실패에만 담습니다. 앱이 날짜를 넘겨 실행 중이어도 다음 날 다시 처리하기 위해서입니다.
+        let day: Date?
+    }
 
     private let runsSerially: Bool
     private var reservedKeys: Set<Key> = []

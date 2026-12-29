@@ -5,6 +5,7 @@
 //  Created by SwainYun on 12/29/26.
 //
 
+import Dependencies
 import Foundation
 import os
 
@@ -18,6 +19,8 @@ struct QRCodeFailureReporter {
     private let historyRepository: any QRCodeFailureReportHistoryRepository
     private let dumpRepository: any QRCodeDumpRepository
     private let clock: any Clock<Duration>
+    private let date: DateGenerator
+    private let calendar: Calendar
     private let notificationSession = QRCodeReportSession(runsSerially: false)
     private let dumpSession = QRCodeReportSession(runsSerially: true)
 
@@ -25,24 +28,40 @@ struct QRCodeFailureReporter {
         reportRepository: any QRCodeFailureReportRepository,
         historyRepository: any QRCodeFailureReportHistoryRepository,
         dumpRepository: any QRCodeDumpRepository,
-        clock: any Clock<Duration>
+        clock: any Clock<Duration>,
+        date: DateGenerator,
+        calendar: Calendar
     ) {
         self.reportRepository = reportRepository
         self.historyRepository = historyRepository
         self.dumpRepository = dumpRepository
         self.clock = clock
+        self.date = date
+        self.calendar = calendar
     }
 
     /// 전송을 예약하고 바로 돌아옵니다.
     func report(_ report: QRCodeFailureReport) async {
         let policy = QRCodeFailureReportPolicy(reason: report.reason)
-        if policy.isLimitedToOncePerDay, await historyRepository.hasSentToday(report) { return }
-        if policy.severity != nil {
-            await notificationSession.enqueueOnce(key: report.deduplicationKey) { await notify(report, policy: policy) }
+        let key = QRCodeReportSession.Key(
+            failure: report.deduplicationKey,
+            day: policy.isLimitedToOncePerDay ? calendar.startOfDay(for: date.now) : nil
+        )
+        if policy.severity != nil, await isAlreadySent(.notification, for: report, policy: policy) == false {
+            await notificationSession.enqueueOnce(key: key) { await notify(report, policy: policy) }
         }
-        if policy.shouldDumpHTML {
-            await dumpSession.enqueueOnce(key: report.deduplicationKey) { await uploadDump(sourceURL: report.sourceURL) }
+        if policy.shouldDumpHTML, await isAlreadySent(.htmlDump, for: report, policy: policy) == false {
+            await dumpSession.enqueueOnce(key: key) { await dump(report, policy: policy) }
         }
+    }
+
+    private func isAlreadySent(
+        _ delivery: QRCodeFailureReportDelivery,
+        for report: QRCodeFailureReport,
+        policy: QRCodeFailureReportPolicy
+    ) async -> Bool {
+        guard policy.isLimitedToOncePerDay else { return false }
+        return await historyRepository.hasSentToday(delivery, for: report)
     }
 }
 
@@ -63,7 +82,7 @@ private extension QRCodeFailureReporter {
                 try await clock.sleep(for: delay)
                 try await reportRepository.send(report)
             }
-            if policy.isLimitedToOncePerDay { await historyRepository.markSent(report) }
+            if policy.isLimitedToOncePerDay { await historyRepository.markSent(.notification, for: report) }
             return true
         } catch let QRCodeFailureReportError.rejected(statusCode) {
             Logger.network.fault("QR 실패 알림 거절: 상태코드=\(statusCode). 웹훅 설정을 확인해야 합니다.")
@@ -90,6 +109,12 @@ private extension QRCodeFailureReporter {
 // MARK: - QRCodeFailureReporter + HTML Dump
 
 private extension QRCodeFailureReporter {
+    func dump(_ report: QRCodeFailureReport, policy: QRCodeFailureReportPolicy) async -> Bool {
+        let isUploaded = await uploadDump(sourceURL: report.sourceURL)
+        if isUploaded, policy.isLimitedToOncePerDay { await historyRepository.markSent(.htmlDump, for: report) }
+        return isUploaded
+    }
+
     func uploadDump(sourceURL: URL) async -> Bool {
         let document: QRCodeDumpDocument
         do {

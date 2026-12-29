@@ -33,6 +33,8 @@ private struct QRScannerClientFactory {
     @Dependency(\.qrCodeFailureReportRepository) private var qrCodeFailureReportRepository
     @Dependency(\.qrCodeFailureReportHistoryRepository) private var qrCodeFailureReportHistoryRepository
     @Dependency(\.continuousClock) private var clock
+    @Dependency(\.date) private var date
+    @Dependency(\.calendar) private var calendar
 
     func makeClient() -> QRScannerClient {
         let qrCodeScanRepository = qrCodeScanRepository
@@ -40,7 +42,9 @@ private struct QRScannerClientFactory {
             reportRepository: qrCodeFailureReportRepository,
             historyRepository: qrCodeFailureReportHistoryRepository,
             dumpRepository: qrCodeDumpRepository,
-            clock: clock
+            clock: clock,
+            date: date,
+            calendar: calendar
         )
 
         return QRScannerClient {

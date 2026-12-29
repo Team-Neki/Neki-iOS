@@ -68,7 +68,23 @@ struct DefaultQRCodeScanRepositoryTests {
         let failure = try await failure(for: sample.urlString) { _ in .http(body: "<html></html>") }
 
         #expect(failure.reason == .invalidImage)
+        #expect(failure.request?.stage == .image)
         #expect(Guidance(failure.guidance) == .webView)
+    }
+
+    @Test("리다이렉트된 뒤 이미지가 아닌 응답을 받으면 마지막 이미지 호스트를 남긴다", arguments: [
+        "https://imagenetworks.web.app/v/id", "https://pos.aurapic.co.kr/?s=id"
+    ])
+    func invalidImageAfterRedirect_keepsFinalHost(urlString: String) async throws {
+        let failure = try await failure(for: urlString) { request in
+            guard request.url?.pathExtension == "jpg" else {
+                return .http(body: #"{"result":true,"datas":[{"urlFolderPath":"/id"}]}"#)
+            }
+            return .http(redirectedTo: "https://cdn.example.com/id.jpg")
+        }
+
+        #expect(failure.reason == .invalidImage)
+        #expect(failure.request == .init(stage: .image, host: "cdn.example.com"))
     }
 
     /// 페이지나 API로 이미지 주소를 찾는 브랜드입니다.
@@ -159,6 +175,44 @@ struct DefaultQRCodeScanRepositoryTests {
         let failure = try await failure(for: urlString) { _ in .http(statusCode: 500) }
 
         #expect(failure.reason == .httpStatus(500))
+        #expect(Guidance(failure.guidance) == .webView)
+    }
+
+    @Test("오류 페이지에서 일부 값만 찾아도 HTTP 오류로 분류한다", arguments: [
+        "https://photogray.example/?id=!", "https://photogray.example/?id=aWQ="
+    ])
+    func photograyErrorPageWithInvalidID_isHTTPError(redirectURLString: String) async throws {
+        let failure = try await failure(for: "https://pgshort.aprd.io/id") { _ in
+            .http(statusCode: 404, redirectedTo: redirectURLString)
+        }
+
+        #expect(failure.reason == .httpStatus(404))
+        #expect(failure.request == .init(stage: .page, host: "photogray.example"))
+        #expect(Guidance(failure.guidance) == .webView)
+    }
+
+    @Test("페이지가 오류여도 이미지 주소를 얻으면 이미지를 계속 요청한다")
+    func errorPageWithImageAddress_requestsImage() async throws {
+        let failure = try await failure(for: "https://api.life4cut.net/id") { request in
+            guard request.url?.pathExtension != "jpg" else { return .http(statusCode: 403) }
+            return .http(
+                statusCode: 404,
+                redirectedTo: "https://download.life4cut.net/?bucket=photo&region=ap-northeast-2&folderPath=/id"
+            )
+        }
+
+        #expect(failure.reason == .httpStatus(403))
+        #expect(failure.request == .init(stage: .image, host: "photo.s3.ap-northeast-2.amazonaws.com"))
+    }
+
+    @Test("아우라픽이 잘못된 이미지 경로를 주면 API 요청을 남긴다")
+    func auraPicWithInvalidPath_keepsPageRequest() async throws {
+        let failure = try await failure(for: "https://pos.aurapic.co.kr/?s=id") { _ in
+            .http(body: #"{"result":true,"datas":[{"urlFolderPath":"invalid"}]}"#)
+        }
+
+        #expect(failure.reason == .unexpectedStructure)
+        #expect(failure.request == .init(stage: .page, host: "pos.aurapic.co.kr"))
         #expect(Guidance(failure.guidance) == .webView)
     }
 

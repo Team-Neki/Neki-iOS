@@ -32,7 +32,7 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
         
         guard let htmlString = String(data: htmlData, encoding: .utf8) else {
             Logger.domain.warning("모노맨션 HTML 문자열 변환 실패.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         let pattern = #"href\s*=\s*["'](https://[^"']*ncloudstorage\.com[^"']+\.jpg(?:\?[^"']*)?)["']"#
@@ -53,14 +53,13 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
         
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("모노맨션 이미지 URL 생성 실패.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
-        let data = try await downloadImage(
+        return try await downloadImage(
             for: URLRequest(url: imageSourceURL),
             using: session,
             showingOnHTTPError: .fallbackToWebView(qrCodeURL)
         )
-        return ParsedQRResult(brand: brand, originalImage: data)
     }
 }

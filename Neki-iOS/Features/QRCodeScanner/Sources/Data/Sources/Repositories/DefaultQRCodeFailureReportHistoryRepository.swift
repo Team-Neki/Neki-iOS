@@ -24,13 +24,13 @@ actor DefaultQRCodeFailureReportHistoryRepository: QRCodeFailureReportHistoryRep
         self.now = now
     }
 
-    func hasSentToday(_ report: QRCodeFailureReport) -> Bool {
-        todayHistory()[Self.key(for: report)] != nil
+    func hasSentToday(_ delivery: QRCodeFailureReportDelivery, for report: QRCodeFailureReport) -> Bool {
+        todayHistory()[Self.key(delivery, for: report)] != nil
     }
 
-    func markSent(_ report: QRCodeFailureReport) {
+    func markSent(_ delivery: QRCodeFailureReportDelivery, for report: QRCodeFailureReport) {
         var history = todayHistory()
-        history[Self.key(for: report)] = now()
+        history[Self.key(delivery, for: report)] = now()
         defaults.set(history, forKey: Self.storageKey)
     }
 }
@@ -43,9 +43,7 @@ private extension DefaultQRCodeFailureReportHistoryRepository {
         return history.filter { calendar.isDate($0.value, inSameDayAs: today) }
     }
 
-    static func key(for report: QRCodeFailureReport) -> String {
-        guard let brand = report.brand else { return report.sourceURL.absoluteString }
-        let stage = report.request.map { "\($0.stage)" } ?? "-"
-        return "\(brand)|\(report.reason)|\(stage)|\(report.request?.host ?? "-")"
+    static func key(_ delivery: QRCodeFailureReportDelivery, for report: QRCodeFailureReport) -> String {
+        "\(delivery)|\(report.deduplicationKey)"
     }
 }

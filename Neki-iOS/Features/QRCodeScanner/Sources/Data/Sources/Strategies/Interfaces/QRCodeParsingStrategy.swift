@@ -54,7 +54,7 @@ extension QRCodeParsingStrategy {
         for request: URLRequest,
         using session: URLSessionProtocol,
         showingOnHTTPError httpErrorGuidance: QRParseError
-    ) async throws(QRParsingFailure) -> Data {
+    ) async throws(QRParsingFailure) -> ParsedQRResult {
         let data: Data
         let response: URLResponse
         do {
@@ -76,7 +76,7 @@ extension QRCodeParsingStrategy {
                 showing: httpErrorGuidance
             )
         }
-        return data
+        return ParsedQRResult(brand: brand, originalImage: data, imageURL: response.url ?? request.url)
     }
 }
 

@@ -44,7 +44,7 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
         guard let data = Data(base64Encoded: idValue),
               let decodedString = String(data: data, encoding: .utf8) else {
             Logger.data.error("Base64 디코딩 실패. 웹뷰 폴백.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 3. 디코딩된 문자열에서 sessionId 추출
@@ -53,22 +53,21 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
         
         guard let sessionID = dummyComponents.queryItems?.first(where: { $0.name == "sessionId" })?.value else {
             Logger.domain.warning("sessionId 추출 실패. 웹뷰 폴백.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 4. 최종 이미지 URL 구성
         let imageSourceURLString = "https://pg-qr-resource.aprd.io/\(sessionID)/image.jpg"
         guard let imageSourceURL = URL(string: imageSourceURLString) else {
             Logger.domain.error("최종 이미지 URL 구성 불가.")
-            throw failure(.unexpectedStructure, at: .init(stage: .page, url: response.url), showing: .fallbackToWebView(qrCodeURL))
+            throw missingContentFailure(in: response, showing: .fallbackToWebView(qrCodeURL))
         }
         
         // 5. 다운로드
-        let imageData = try await downloadImage(
+        return try await downloadImage(
             for: URLRequest(url: imageSourceURL),
             using: session,
             showingOnHTTPError: .imageDownloadFailed
         )
-        return ParsedQRResult(brand: brand, originalImage: imageData)
     }
 }

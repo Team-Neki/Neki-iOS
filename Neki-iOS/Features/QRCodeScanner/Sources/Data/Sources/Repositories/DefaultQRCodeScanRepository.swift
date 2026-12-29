@@ -36,7 +36,11 @@ struct DefaultQRCodeScanRepository: QRCodeScanRepository {
 
         let parsedResult = try await strategy.parse(qrCodeURL)
         guard isValidImageData(parsedResult.originalImage) else {
-            throw strategy.failure(.invalidImage, showing: .fallbackToWebView(qrCodeURL))
+            throw strategy.failure(
+                .invalidImage,
+                at: .init(stage: .image, url: parsedResult.imageURL),
+                showing: .fallbackToWebView(qrCodeURL)
+            )
         }
         return parsedResult
     }

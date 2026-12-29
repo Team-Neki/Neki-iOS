@@ -22,7 +22,7 @@ struct QRCodeScannerClientTests {
         )
 
         do {
-            _ = try await client.parse("https://unsupported.example.com/qr", .dummy)
+            _ = try await client.parse("https://unsupported.example.com/qr")
             Issue.record("미지원 브랜드 오류가 필요합니다.")
         } catch let error as QRParseError {
             guard case .unsupportedBrand = error else {
@@ -44,11 +44,11 @@ struct QRCodeScannerClientTests {
         let url = "https://unsupported.example.com/qr"
         let sentinelURL = "https://unsupported.example.com/sentinel"
 
-        async let first: Void = ignoreError { _ = try await client.parse(url, .dummy) }
-        async let second: Void = ignoreError { _ = try await client.parse(url, .dummy) }
+        async let first: Void = ignoreError { _ = try await client.parse(url) }
+        async let second: Void = ignoreError { _ = try await client.parse(url) }
         _ = await (first, second)
-        await ignoreError { _ = try await client.parse(url, .dummy) }
-        await ignoreError { _ = try await client.parse(sentinelURL, .dummy) }
+        await ignoreError { _ = try await client.parse(url) }
+        await ignoreError { _ = try await client.parse(sentinelURL) }
 
         #expect(await dumpRepository.waitForUploadCount(2))
         #expect(await dumpRepository.fetchedURLs.map(\.absoluteString) == [url, sentinelURL])
@@ -60,10 +60,10 @@ struct QRCodeScannerClientTests {
         let client = makeClient(scanRepository: FailingScanRepository(), dumpRepository: dumpRepository)
 
         async let first: Void = ignoreError {
-            _ = try await client.parse("https://unsupported.example.com/first", .dummy)
+            _ = try await client.parse("https://unsupported.example.com/first")
         }
         async let second: Void = ignoreError {
-            _ = try await client.parse("https://unsupported.example.com/second", .dummy)
+            _ = try await client.parse("https://unsupported.example.com/second")
         }
         _ = await (first, second)
 
@@ -77,7 +77,7 @@ struct QRCodeScannerClientTests {
         let dumpRepository = RecordingDumpRepository()
         let client = makeClient(scanRepository: SupportedScanRepository(), dumpRepository: dumpRepository)
 
-        _ = try await client.parse("https://supported.example.com/qr", .dummy)
+        _ = try await client.parse("https://supported.example.com/qr")
         await Task.yield()
 
         #expect(await dumpRepository.fetchCount == 0)
@@ -91,12 +91,12 @@ struct QRCodeScannerClientTests {
         let client = makeClient(scanRepository: FailingScanRepository(), dumpRepository: dumpRepository)
         let url = "https://unsupported.example.com/retry"
 
-        await ignoreError { _ = try await client.parse(url, .dummy) }
+        await ignoreError { _ = try await client.parse(url) }
         #expect(await dumpRepository.waitForFetchCount(1))
 
         for _ in 0..<100 {
             guard await dumpRepository.fetchCount < 2 else { break }
-            await ignoreError { _ = try await client.parse(url, .dummy) }
+            await ignoreError { _ = try await client.parse(url) }
             try? await Task.sleep(for: .milliseconds(1))
         }
 
@@ -119,7 +119,7 @@ struct QRCodeScannerClientTests {
         )
 
         for path in ["first", "second", "missing"] {
-            await ignoreError { _ = try await client.parse("https://haru.example.com/\(path)", .dummy) }
+            await ignoreError { _ = try await client.parse("https://haru.example.com/\(path)") }
         }
 
         #expect(await reportRepository.waitForReportCount(2))
@@ -143,8 +143,8 @@ struct QRCodeScannerClientTests {
         )
 
         // 뒤이어 보낸 알림이 도착하면 앞선 실패는 이미 처리가 끝난 것입니다.
-        await ignoreError { _ = try await client.parse("https://example.com/silent", .dummy) }
-        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/silent") }
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await dumpRepository.waitForUploadCount(1))
@@ -167,14 +167,14 @@ struct QRCodeScannerClientTests {
         )
 
         do {
-            _ = try await client.parse(qrCodeString, .dummy)
+            _ = try await client.parse(qrCodeString)
             Issue.record("안내 오류가 필요합니다.")
         } catch {
             #expect(NonWebGuidance(error) == guidance)
         }
         // 알림은 병렬이라 뒤이은 알림이 먼저 도착할 수 있습니다. dump는 예약한 순서대로 처리하므로, dump도 남기는 원인으로 확인합니다.
-        await client.reportFailure(qrCodeString, .unexpectedStructure, nil, .dummy)
-        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+        await client.reportFailure(qrCodeString, .unexpectedStructure, nil)
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await dumpRepository.waitForUploadCount(1))
@@ -191,11 +191,10 @@ struct QRCodeScannerClientTests {
             reportRepository: reportRepository
         )
 
-        await ignoreError { _ = try await client.parse("newbrand.example.com/photo/123?token=a", .dummy) }
+        await ignoreError { _ = try await client.parse("newbrand.example.com/photo/123?token=a") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.reports.map(\.sourceURL.absoluteString) == ["https://newbrand.example.com/photo/123?token=a"])
-        #expect(await reportRepository.reports.map(\.userID) == [User.dummy.id])
     }
 
     @Test("알림 전송에 실패하면 한 번 다시 보낸다")
@@ -207,7 +206,7 @@ struct QRCodeScannerClientTests {
             reportRepository: reportRepository
         )
 
-        await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr", .dummy) }
+        await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.attemptCount == 2)
@@ -224,7 +223,7 @@ struct QRCodeScannerClientTests {
 
         for _ in 0..<100 {
             guard await reportRepository.reports.isEmpty else { break }
-            await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr", .dummy) }
+            await ignoreError { _ = try await client.parse("https://unsupported.example.com/qr") }
             try? await Task.sleep(for: .milliseconds(1))
         }
 
@@ -241,11 +240,10 @@ struct QRCodeScannerClientTests {
             reportRepository: reportRepository
         )
 
-        await client.reportFailure("https://supported.example.com/qr", Self.webViewFailure, nil, .dummy)
+        await client.reportFailure("https://supported.example.com/qr", Self.webViewFailure, nil)
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.reports.first?.brand == .monoMansion)
-        #expect(await reportRepository.reports.first?.userID == nil)
     }
 
     @Test("같은 상태 코드라도 실패한 요청이 다르면 따로 알린다")
@@ -267,7 +265,7 @@ struct QRCodeScannerClientTests {
         )
 
         for path in ["image", "page"] {
-            await ignoreError { _ = try await client.parse("https://example.com/\(path)", .dummy) }
+            await ignoreError { _ = try await client.parse("https://example.com/\(path)") }
         }
 
         #expect(await reportRepository.waitForReportCount(2))
@@ -291,12 +289,12 @@ struct QRCodeScannerClientTests {
             )
         }
 
-        await ignoreError { _ = try await makeRelaunchedClient().parse("https://example.com/expired", .dummy) }
+        await ignoreError { _ = try await makeRelaunchedClient().parse("https://example.com/expired") }
         // 알림과 dump의 기록이 모두 남을 때까지 기다립니다.
         #expect(await historyRepository.waitForSentCount(2))
         let relaunchedClient = makeRelaunchedClient()
-        await ignoreError { _ = try await relaunchedClient.parse("https://example.com/expired", .dummy) }
-        await ignoreError { _ = try await relaunchedClient.parse("https://example.com/sentinel", .dummy) }
+        await ignoreError { _ = try await relaunchedClient.parse("https://example.com/expired") }
+        await ignoreError { _ = try await relaunchedClient.parse("https://example.com/sentinel") }
 
         #expect(await reportRepository.waitForReportCount(2))
         #expect(await reportRepository.reports.map(\.reason) == [.httpStatus(404), .unsupportedBrand])
@@ -314,12 +312,12 @@ struct QRCodeScannerClientTests {
             historyRepository: historyRepository
         )
 
-        await ignoreError { _ = try await client.parse("https://example.com/expired", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/expired") }
         #expect(await historyRepository.waitForSentCount(1))
         #expect(await dumpRepository.waitForFetchCount(1))
         for _ in 0..<100 {
             guard await dumpRepository.uploadCount == 0 else { break }
-            await ignoreError { _ = try await client.parse("https://example.com/expired", .dummy) }
+            await ignoreError { _ = try await client.parse("https://example.com/expired") }
             try? await Task.sleep(for: .milliseconds(1))
         }
 
@@ -345,7 +343,7 @@ struct QRCodeScannerClientTests {
         )
 
         for path in ["unsupported", "expired"] {
-            await ignoreError { _ = try await client.parse("https://example.com/\(path)", .dummy) }
+            await ignoreError { _ = try await client.parse("https://example.com/\(path)") }
         }
         #expect(await reportRepository.waitForReportCount(2))
         #expect(await dumpRepository.waitForUploadCount(2))
@@ -353,7 +351,7 @@ struct QRCodeScannerClientTests {
 
         now.withValue { $0 += 24 * 60 * 60 }
         for path in ["unsupported", "expired", "sentinel"] {
-            await ignoreError { _ = try await client.parse("https://example.com/\(path)", .dummy) }
+            await ignoreError { _ = try await client.parse("https://example.com/\(path)") }
         }
 
         #expect(await reportRepository.waitForReportCount(4))
@@ -372,10 +370,10 @@ struct QRCodeScannerClientTests {
             reportRepository: reportRepository
         )
 
-        await ignoreError { _ = try await client.parse("https://example.com/rejected", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/rejected") }
         #expect(await reportRepository.waitForAttemptCount(1))
-        await ignoreError { _ = try await client.parse("https://example.com/rejected", .dummy) }
-        await ignoreError { _ = try await client.parse("https://example.com/sentinel", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/rejected") }
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.attemptCount == 2)
@@ -396,7 +394,7 @@ struct QRCodeScannerClientTests {
             clock: clock
         )
 
-        await ignoreError { _ = try await client.parse("https://example.com/limited", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/limited") }
         #expect(await reportRepository.waitForAttemptCount(1))
         // 시계를 돌리기 전에 재시도 대기가 시작되도록 잠시 기다립니다.
         try? await Task.sleep(for: .milliseconds(50))
@@ -418,9 +416,9 @@ struct QRCodeScannerClientTests {
             clock: TestClock()
         )
 
-        await ignoreError { _ = try await client.parse("https://example.com/waiting", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/waiting") }
         #expect(await reportRepository.waitForAttemptCount(1))
-        await ignoreError { _ = try await client.parse("https://example.com/next", .dummy) }
+        await ignoreError { _ = try await client.parse("https://example.com/next") }
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["next"])

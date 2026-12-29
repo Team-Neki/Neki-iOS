@@ -50,7 +50,7 @@ struct MainTabCoordinatorTests {
     )
     func fullScreenCoverDismissed_logsVisibleFirstScreen(tab: NekiTab, eventName: String) async {
         let covers: [MainTabCoordinator.Destination.State] = [
-            .qrScan(QRCodeScanFeature.State(user: .dummy)),
+            .qrScan(QRCodeScanFeature.State()),
             .notificationList(PushNotificationListFeature.State()),
         ]
         for cover in covers {
@@ -122,9 +122,9 @@ struct MainTabCoordinatorTests {
         let image = ImageUploadEntity(data: Data([0x01]), format: .jpeg)
         let store = makeStore(events: events) {
             $0.selectedTab = startTab
-            $0.destination = .qrScan(QRCodeScanFeature.State(user: Self.user))
+            $0.destination = .qrScan(QRCodeScanFeature.State())
         } dependencies: {
-            $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Data([0xFF, 0xD8, 0xFF, 0xD9])) }
+            $0.qrScannerClient.parse = { _ in ParsedQRResult(brand: .life4cut, originalImage: Data([0xFF, 0xD8, 0xFF, 0xD9])) }
             $0.qrScannerClient.processImage = { _ in image }
             $0.imageUploadClient.upload = { _, _ in
                 uploadCount.withValue { $0 += 1 }
@@ -173,7 +173,7 @@ struct MainTabCoordinatorTests {
         let checks = LockIsolated(0)
         let store = makeStore {
             $0.$userSessionStatus.withLock { $0 = .signedIn(Self.user) }
-            $0.destination = .qrScan(QRCodeScanFeature.State(user: Self.user))
+            $0.destination = .qrScan(QRCodeScanFeature.State())
         } dependencies: {
             $0.pushNotificationClient.checkAuthorizationStatus = {
                 checks.withValue { $0 += 1 }

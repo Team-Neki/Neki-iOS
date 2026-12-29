@@ -52,9 +52,6 @@ extension DiscordWebhookDTO.Request {
         if let request = report.request {
             fields.append(Field(name: "📍 Failed Request", value: "\(request.stage) / \(request.host ?? "-")", inline: true))
         }
-        if let userID = report.userID {
-            fields.append(Field(name: "👤 User ID", value: "\(userID)", inline: true))
-        }
 
         self.init(embeds: [
             Embed(

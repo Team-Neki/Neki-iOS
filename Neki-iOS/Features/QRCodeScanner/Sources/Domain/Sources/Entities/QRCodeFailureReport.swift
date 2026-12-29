@@ -7,28 +7,12 @@
 
 import Foundation
 
-/// 팀에 알릴 QR 실패 한 건입니다.
+/// 팀에 알릴 QR 실패 한 건입니다. 주소로 사진을 볼 수 있어 사용자를 알 수 있는 정보는 담지 않습니다.
 public struct QRCodeFailureReport: Equatable, Sendable {
     public let sourceURL: URL
     public let brand: QRCodeBrand?
     public let reason: QRParsingFailure.Reason
     public let request: QRParsingFailure.FailedRequest?
-    /// 미지원 브랜드에만 담습니다. 지원 브랜드의 주소로는 사진을 볼 수 있어 사용자와 연결하지 않습니다.
-    public let userID: Int?
-
-    init(
-        sourceURL: URL,
-        brand: QRCodeBrand?,
-        reason: QRParsingFailure.Reason,
-        request: QRParsingFailure.FailedRequest?,
-        userID: Int
-    ) {
-        self.sourceURL = sourceURL
-        self.brand = brand
-        self.reason = reason
-        self.request = request
-        self.userID = brand == nil ? userID : nil
-    }
 }
 
 extension QRCodeFailureReport {

@@ -26,7 +26,7 @@ struct QRCodeScanFeatureTests {
         let processedImage = ImageUploadEntity(data: Data([0x01]), format: .jpeg)
         let processInputs = LockIsolated<[Data]>([])
         let passedImageIDs = LockIsolated<[UUID]>([])
-        let store = Store(initialState: QRCodeScanFeature.State(user: .dummy)) {
+        let store = Store(initialState: QRCodeScanFeature.State()) {
             Reduce<QRCodeScanFeature.State, QRCodeScanFeature.Action> { _, action in
                 if case let .addPhotoFromQRScanner(image) = action {
                     passedImageIDs.withValue { $0.append(image.id) }
@@ -35,7 +35,7 @@ struct QRCodeScanFeatureTests {
             }
             QRCodeScanFeature()
         } withDependencies: {
-            $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
+            $0.qrScannerClient.parse = { _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
             $0.qrScannerClient.processImage = { data in
                 processInputs.withValue { $0.append(data) }
                 return processedImage
@@ -123,12 +123,12 @@ struct QRCodeScanFeatureTests {
     @Test("받은 사진을 처리하지 못하면 알린다")
     func imageProcessingFailed_reports() async {
         let reports = LockIsolated<[ReportedFailure]>([])
-        let store = Store(initialState: QRCodeScanFeature.State(user: .dummy)) {
+        let store = Store(initialState: QRCodeScanFeature.State()) {
             QRCodeScanFeature()
         } withDependencies: {
-            $0.qrScannerClient.parse = { _, _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
+            $0.qrScannerClient.parse = { _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
             $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
-            $0.qrScannerClient.reportFailure = { urlString, reason, request, _ in
+            $0.qrScannerClient.reportFailure = { urlString, reason, request in
                 reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
             }
         }
@@ -166,14 +166,14 @@ private extension QRCodeScanFeatureTests {
 
     /// 모든 QR을 웹뷰로 안내하고 사진 처리에는 실패하는 화면입니다.
     func makeStore(reports: LockIsolated<[ReportedFailure]>) -> StoreOf<QRCodeScanFeature> {
-        Store(initialState: QRCodeScanFeature.State(user: .dummy)) {
+        Store(initialState: QRCodeScanFeature.State()) {
             QRCodeScanFeature()
         } withDependencies: {
-            $0.qrScannerClient.parse = { urlString, _ in
+            $0.qrScannerClient.parse = { urlString in
                 throw QRParseError.fallbackToWebView(try #require(URL(string: urlString)))
             }
             $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
-            $0.qrScannerClient.reportFailure = { urlString, reason, request, _ in
+            $0.qrScannerClient.reportFailure = { urlString, reason, request in
                 reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
             }
         }

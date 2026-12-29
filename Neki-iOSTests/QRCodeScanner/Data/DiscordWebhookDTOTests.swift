@@ -32,19 +32,16 @@ struct DiscordWebhookDTOTests {
         #expect(values["🔗 Full URL"] == "https://imagenetworks.web.app/v/id")
     }
 
-    @Test("사용자 ID는 미지원 브랜드 알림에만 담는다", arguments: [
-        (QRCodeBrand?.none, "7"),
-        (.harufilm, nil)
-    ] as [(QRCodeBrand?, String?)])
-    func request_containsUserIDOnlyForUnsupportedBrand(brand: QRCodeBrand?, expected: String?) throws {
+    @Test("전체 주소는 담고 사용자를 알 수 있는 정보는 담지 않는다", arguments: [QRCodeBrand?.none, .harufilm])
+    func request_containsURLWithoutUser(brand: QRCodeBrand?) throws {
         let request = DiscordWebhookDTO.Request(
             report: try makeReport(urlString: "https://example.com/id", brand: brand, reason: .unexpectedStructure),
             appDescription: "-"
         )
         let fields = try #require(request.embeds.first).fields
 
-        #expect(fields.first { $0.name == "👤 User ID" }?.value == expected)
-        #expect(fields.first { $0.name == "🔗 Full URL" }?.value == "https://example.com/id")
+        #expect(fields.map(\.name) == ["🍎 Platform", "📱 App", "🏷️ Brand", "🔎 Reason", "🌐 Host", "🔗 Full URL"])
+        #expect(fields.last?.value == "https://example.com/id")
     }
 
     @Test("긴 주소는 Discord 필드 상한에 맞춰 순서대로 나눈다")
@@ -80,8 +77,7 @@ private extension DiscordWebhookDTOTests {
             sourceURL: try #require(URL(string: urlString)),
             brand: brand,
             reason: reason,
-            request: request,
-            userID: 7
+            request: request
         )
     }
 }

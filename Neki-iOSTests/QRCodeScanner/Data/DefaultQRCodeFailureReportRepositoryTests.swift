@@ -23,8 +23,7 @@ struct DefaultQRCodeFailureReportRepositoryTests {
             sourceURL: try #require(URL(string: "https://example.com/id")),
             brand: nil,
             reason: .unsupportedBrand,
-            request: nil,
-            userID: 7
+            request: nil
         )
         let repository = withDependencies {
             $0.networkProvider = FailingNetworkProvider(

@@ -14,8 +14,6 @@ import os
 struct QRCodeScanFeature {
     @ObservableState
     struct State {
-        let user: User
-        
         var isLightOn: Bool = false
         var isLoading: Bool = false
         
@@ -109,12 +107,11 @@ struct QRCodeScanFeature {
                 // MARK: - Scanning Flow
             case .codeScanned(let urlString):
                 guard state.isLoading == false, state.isCameraActive else { return .none }
-                let user = state.user
                 state.isLoading = true
                 Logger.presentation.debug("QR 스캔 감지: \(urlString)")
                 
                 return .run { send in
-                    await send(.parseQRResult(Result { try await qrScannerClient.parse(urlString, user) }, qrCodeString: urlString))
+                    await send(.parseQRResult(Result { try await qrScannerClient.parse(urlString) }, qrCodeString: urlString))
                 }
                 
             case let .parseQRResult(.success(parsed), qrCodeString):
@@ -138,7 +135,7 @@ struct QRCodeScanFeature {
                 state.isWebViewPresented = false
                 Logger.presentation.error("웹뷰 다운로드 실패: \(error)")
                 // TODO: 토스트
-                return reportWebViewFailure(error, qrCodeURL: qrCodeURL, user: state.user)
+                return reportWebViewFailure(error, qrCodeURL: qrCodeURL)
                 
                 // MARK: - Image Processing Logic
             case let .requestImageProcessing(imageData, qrCodeString):
@@ -155,7 +152,7 @@ struct QRCodeScanFeature {
                 guard let image else {
                     Logger.presentation.error("이미지 압축 실패")
                     // TODO: 토스트
-                    return reportFailure(.imageProcessingFailed, qrCodeString: qrCodeString, user: state.user)
+                    return reportFailure(.imageProcessingFailed, qrCodeString: qrCodeString)
                 }
                 return .send(.addPhotoFromQRScanner(image))
                 
@@ -168,14 +165,13 @@ struct QRCodeScanFeature {
     private func reportFailure(
         _ reason: QRParsingFailure.Reason,
         at request: QRParsingFailure.FailedRequest? = nil,
-        qrCodeString: String,
-        user: User
+        qrCodeString: String
     ) -> Effect<Action> {
-        .run { _ in await qrScannerClient.reportFailure(qrCodeString, reason, request, user) }
+        .run { _ in await qrScannerClient.reportFailure(qrCodeString, reason, request) }
     }
     
     /// 웹뷰 오류를 실패 원인으로 바꿔 알립니다. 알릴 원인인지는 알림 정책이 정합니다.
-    private func reportWebViewFailure(_ error: any Error, qrCodeURL: URL, user: User) -> Effect<Action> {
+    private func reportWebViewFailure(_ error: any Error, qrCodeURL: URL) -> Effect<Action> {
         let qrCodeString = qrCodeURL.absoluteString
         if let downloadError = error as? WebViewImageDownloadError {
             switch downloadError.cause {
@@ -183,15 +179,13 @@ struct QRCodeScanFeature {
                 return reportFailure(
                     .httpStatus(statusCode),
                     at: .init(stage: .webViewImage, url: downloadError.url),
-                    qrCodeString: qrCodeString,
-                    user: user
+                    qrCodeString: qrCodeString
                 )
             case let .transport(error):
                 return reportFailure(
                     .init(transportError: error),
                     at: .init(stage: .webViewImage, url: downloadError.url, transportError: error),
-                    qrCodeString: qrCodeString,
-                    user: user
+                    qrCodeString: qrCodeString
                 )
             }
         }
@@ -199,8 +193,7 @@ struct QRCodeScanFeature {
             return reportFailure(
                 .init(transportError: urlError),
                 at: .init(stage: .webViewPage, url: qrCodeURL, transportError: urlError),
-                qrCodeString: qrCodeString,
-                user: user
+                qrCodeString: qrCodeString
             )
         }
 
@@ -210,8 +203,7 @@ struct QRCodeScanFeature {
         guard isNavigationInterruptedByPolicy == false else { return .none }
         return reportFailure(
             .webViewDownloadFailed(domain: nsError.domain, code: nsError.code),
-            qrCodeString: qrCodeString,
-            user: user
+            qrCodeString: qrCodeString
         )
     }
     

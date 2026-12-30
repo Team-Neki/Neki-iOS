@@ -25,7 +25,9 @@ struct QRCodeWebURLParserTests {
         ("new-brand.example.com/a", "https://new-brand.example.com/a"),
         ("사진.com/abc", "https://xn--vf4bi0o.com/abc"),
         ("https://example.com/login\nPW: secret", "https://example.com/login"),
-        ("https://haru4.mx2.co.kr/@id 2026-12-30", "https://haru4.mx2.co.kr/@id")
+        ("https://haru4.mx2.co.kr/@id 2026-12-30", "https://haru4.mx2.co.kr/@id"),
+        ("https://example.com/a\tmemo", "https://example.com/a"),
+        ("https://example.com?id=1\r\nmemo", "https://example.com?id=1")
     ])
     func url_readsWebAddress(string: String, expected: String) {
         #expect(QRCodeWebURLParser.url(from: string)?.absoluteString == expected)
@@ -53,6 +55,10 @@ struct QRCodeWebURLParserTests {
         "hunter.two?",
         "example.com/a password",
         "https:// password",
+        "https://P4ssw0rd my note",
+        "https://my.secret password/x",
+        "https://example .com/photo/1",
+        "ab-.com/x",
         "안녕하세요",
         "https://",
         ""

@@ -101,8 +101,8 @@ private extension AuraPicStrategy {
             )
         } catch {
             // 연결이 끊긴 경우에만 네트워크 오류로 안내합니다.
-            guard error.reason == .offline else { throw error }
-            throw failure(.offline, at: error.request, showing: .networkError(.networkFail))
+            guard error.reason.isShownAsNetworkError else { throw error }
+            throw failure(error.reason, at: error.request, showing: .networkError(.networkFail))
         }
         guard result.originalImage.isEmpty == false else {
             Logger.network.warning("아우라픽 이미지 응답이 비어 있음.")

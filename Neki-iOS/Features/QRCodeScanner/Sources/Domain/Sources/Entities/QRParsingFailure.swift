@@ -68,13 +68,20 @@ extension QRParsingFailure.Reason {
         }
         switch (transportError as? URLError)?.code {
         case .cancelled: self = .cancelled
-        case .notConnectedToInternet, .networkConnectionLost: self = .offline
+        case .notConnectedToInternet: self = .offline
         case .timedOut: self = .timedOut
         case .dataNotAllowed, .internationalRoamingOff, .callIsActive: self = .networkRestricted
         case let code?:
             self = Self.unreachableHostCodes.contains(code) ? .unreachableHost(code) : .requestFailed(code)
         case nil: self = .requestFailed(.unknown)
         }
+    }
+
+    /// 화면에 네트워크 오류로 안내할 원인입니다.
+    ///
+    /// 연결이 도중에 끊긴 오류는 기기와 서버 중 어느 쪽 문제인지 알 수 없어, 오프라인과 달리 팀에도 알립니다.
+    var isShownAsNetworkError: Bool {
+        self == .offline || self == .requestFailed(.networkConnectionLost)
     }
 }
 

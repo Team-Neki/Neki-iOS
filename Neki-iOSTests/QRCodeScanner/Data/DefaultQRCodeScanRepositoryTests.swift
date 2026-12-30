@@ -87,6 +87,9 @@ struct DefaultQRCodeScanRepositoryTests {
         #expect(failure.request == .init(stage: .image, host: "cdn.example.com"))
     }
 
+    /// 알림 여부는 달라도 화면 안내는 같아야 하는 오류입니다.
+    static let connectionLossCodes: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost]
+
     /// 페이지나 API로 이미지 주소를 찾는 브랜드입니다.
     static let twoStepBrands = [
         TwoStepSample(
@@ -133,11 +136,11 @@ struct DefaultQRCodeScanRepositoryTests {
         #expect(Guidance(failure.guidance) == sample.httpErrorGuidance)
     }
 
-    @Test("이미지 단계에서 연결이 끊기면 브랜드별 안내를 유지한다", arguments: twoStepBrands)
-    func imageOffline_keepsGuidance(sample: TwoStepSample) async throws {
-        let failure = try await failure(for: sample) { .error(URLError(.notConnectedToInternet)) }
+    @Test("이미지 단계에서 연결이 끊기면 브랜드별 안내를 유지한다", arguments: twoStepBrands, connectionLossCodes)
+    func imageOffline_keepsGuidance(sample: TwoStepSample, code: URLError.Code) async throws {
+        let failure = try await failure(for: sample) { .error(URLError(code)) }
 
-        #expect(failure.reason == .offline)
+        #expect(failure.reason == .init(transportError: URLError(code)))
         #expect(Guidance(failure.guidance) == sample.offlineGuidance)
     }
 
@@ -219,11 +222,11 @@ struct DefaultQRCodeScanRepositoryTests {
     @Test("페이지 요청 중 연결이 끊기면 네트워크 오류로 안내한다", arguments: [
         "https://api.life4cut.net/id", "https://pgshort.aprd.io/id", "https://qr.mono-mansion.com/id",
         "https://pos.aurapic.co.kr/?s=id"
-    ])
-    func offline_showsNetworkError(urlString: String) async throws {
-        let failure = try await failure(for: urlString) { _ in .error(URLError(.notConnectedToInternet)) }
+    ], connectionLossCodes)
+    func offline_showsNetworkError(urlString: String, code: URLError.Code) async throws {
+        let failure = try await failure(for: urlString) { _ in .error(URLError(code)) }
 
-        #expect(failure.reason == .offline)
+        #expect(failure.reason == .init(transportError: URLError(code)))
         #expect(Guidance(failure.guidance) == .network)
     }
 

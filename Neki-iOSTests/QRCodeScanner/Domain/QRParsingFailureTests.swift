@@ -18,7 +18,7 @@ struct QRParsingFailureTests {
         (.badServerResponse, .requestFailed(.badServerResponse)),
         (.dataNotAllowed, .networkRestricted),
         (.notConnectedToInternet, .offline),
-        (.networkConnectionLost, .offline),
+        (.networkConnectionLost, .requestFailed(.networkConnectionLost)),
         (.timedOut, .timedOut),
         (.cancelled, .cancelled)
     ])

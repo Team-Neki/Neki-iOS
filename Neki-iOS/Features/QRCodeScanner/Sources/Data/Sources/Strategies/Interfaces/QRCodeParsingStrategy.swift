@@ -31,7 +31,7 @@ extension QRCodeParsingStrategy {
     func requestFailure(_ error: any Error, requesting url: URL, showing guidance: QRParseError) -> QRParsingFailure {
         let reason = QRParsingFailure.Reason(transportError: error)
         let request = QRParsingFailure.FailedRequest(stage: .page, url: url, transportError: error)
-        return failure(reason, at: request, showing: reason == .offline ? .networkError(.networkFail) : guidance)
+        return failure(reason, at: request, showing: reason.isShownAsNetworkError ? .networkError(.networkFail) : guidance)
     }
 
     /// 페이지에서 필요한 값을 찾지 못한 경우입니다. 오류 페이지를 받았다면 구조가 바뀐 것이 아니므로 상태 코드를 남깁니다.

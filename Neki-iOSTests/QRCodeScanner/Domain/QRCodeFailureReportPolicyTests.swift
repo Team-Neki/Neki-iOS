@@ -30,6 +30,7 @@ struct QRCodeFailureReportPolicyTests {
         Expectation(reason: .httpStatus(500), severity: .needsReview, shouldDumpHTML: true),
         Expectation(reason: .contentUnavailable, severity: .needsReview, shouldDumpHTML: true, isLimitedToOncePerDay: true),
         Expectation(reason: .requestFailed(.httpTooManyRedirects), severity: .needsReview, shouldDumpHTML: false),
+        Expectation(reason: .requestFailed(.networkConnectionLost), severity: .needsReview, shouldDumpHTML: false),
         Expectation(reason: .networkRestricted, severity: nil, shouldDumpHTML: false),
         Expectation(reason: .timedOut, severity: .needsReview, shouldDumpHTML: false),
         Expectation(reason: .offline, severity: nil, shouldDumpHTML: false),

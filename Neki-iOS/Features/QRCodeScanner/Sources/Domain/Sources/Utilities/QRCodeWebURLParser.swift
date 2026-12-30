@@ -22,6 +22,7 @@ enum QRCodeWebURLParser {
     /// 앞뒤 공백을 지우고, 스킴이 빠진 주소에는 붙여서 읽습니다.
     ///
     /// 주소 뒤에 공백이나 줄바꿈으로 이어진 글자는 주소가 아니므로 버립니다.
+    /// 이때 경로나 쿼리가 없으면 호스트 중간에서 잘렸을 수 있어 주소로 보지 않습니다.
     /// 스킴이 없으면 비밀번호나 파일 이름도 도메인처럼 보일 수 있어, 경로나 쿼리가 있거나 `www.`로 시작할 때만 주소로 봅니다.
     /// `com.example.app:8080/path`는 포트가 있는 주소인지 다른 앱의 링크인지 알 수 없어, 스킴 없이 콜론이 있으면 주소로 보지 않습니다.
     static func url(from qrCodeString: String) -> URL? {
@@ -33,6 +34,7 @@ enum QRCodeWebURLParser {
         else { return urlByAddingScheme(to: trimmed) }
 
         guard webSchemes.contains(scheme), url.host()?.isEmpty == false else { return nil }
+        guard address == trimmed || hasPathOrQuery(url) else { return nil }
         return url
     }
 
@@ -53,11 +55,15 @@ private extension QRCodeWebURLParser {
               let host = url.host(),
               isDomainName(host),
               hasColonBeforePath(string) == false,
-              host.lowercased().hasPrefix("www.") || url.path().isEmpty == false || url.query()?.isEmpty == false
+              host.lowercased().hasPrefix("www.") || hasPathOrQuery(url)
         else { return nil }
 
         guard insecureHosts.contains(where: { $0.matches(host) }) else { return url }
         return URL(string: "http://\(string)")
+    }
+
+    static func hasPathOrQuery(_ url: URL) -> Bool {
+        url.path().isEmpty == false || url.query()?.isEmpty == false
     }
 
     static func hasColonBeforePath(_ string: String) -> Bool {

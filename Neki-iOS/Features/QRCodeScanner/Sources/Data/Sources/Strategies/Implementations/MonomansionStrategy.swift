@@ -16,8 +16,6 @@ struct MonomansionStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool { QRCodeBrand.monoMansion.hostKeywords.contains { normalizedHost.contains($0) } }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("모노맨션 파싱 시도: \(qrCodeURL.absoluteString)")
         

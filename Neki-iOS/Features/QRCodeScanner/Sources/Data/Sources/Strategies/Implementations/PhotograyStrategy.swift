@@ -16,8 +16,6 @@ struct PhotograyStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool { QRCodeBrand.photogray.hostKeywords.contains { normalizedHost.contains($0) } }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("포토그레이 파싱 시도: \(qrCodeURL.absoluteString)")
         

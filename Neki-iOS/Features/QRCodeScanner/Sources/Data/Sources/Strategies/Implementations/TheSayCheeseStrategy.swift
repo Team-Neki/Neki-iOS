@@ -16,10 +16,6 @@ struct TheSayCheeseStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool {
-        QRCodeBrand.theSayCheese.hostKeywords.contains(normalizedHost)
-    }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("더세이치즈 파싱 시도: \(qrCodeURL.absoluteString)")
 

@@ -16,8 +16,6 @@ struct Life4CutStrategy: QRCodeParsingStrategy {
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
 
-    func canHandle(normalizedHost: String) -> Bool { QRCodeBrand.life4cut.hostKeywords.contains { normalizedHost.contains($0) } }
-
     func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("인생네컷 파싱 시도: \(qrCodeURL.absoluteString)")
         

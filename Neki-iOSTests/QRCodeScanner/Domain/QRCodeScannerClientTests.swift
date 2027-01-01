@@ -152,6 +152,51 @@ struct QRCodeScannerClientTests {
         #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
     }
 
+    @Test("웹 주소가 아닌 QR은 안내만 하고 내용을 보내지 않는다", arguments: [
+        ("otpauth://totp/Example:user?secret=ABC", NonWebGuidance.unsupportedBrand),
+        ("com.example.app:8080/oauth?code=SECRET", .invalidURL),
+        ("my.secret.password", .invalidURL)
+    ])
+    func nonWebContent_sendsNothing(qrCodeString: String, guidance: NonWebGuidance) async {
+        let reportRepository = RecordingReportRepository()
+        let dumpRepository = RecordingDumpRepository()
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: dumpRepository,
+            reportRepository: reportRepository
+        )
+
+        do {
+            _ = try await client.parse(qrCodeString)
+            Issue.record("안내 오류가 필요합니다.")
+        } catch {
+            #expect(NonWebGuidance(error) == guidance)
+        }
+        // 알림은 병렬이라 뒤이은 알림이 먼저 도착할 수 있습니다. dump는 예약한 순서대로 처리하므로, dump도 남기는 원인으로 확인합니다.
+        await client.reportFailure(qrCodeString, .unexpectedStructure, nil)
+        await ignoreError { _ = try await client.parse("https://example.com/sentinel") }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await dumpRepository.waitForUploadCount(1))
+        #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["sentinel"])
+        #expect(await dumpRepository.fetchedURLs.map(\.lastPathComponent) == ["sentinel"])
+    }
+
+    @Test("스킴이 빠진 신규 브랜드 주소도 전체 주소를 담아 알린다")
+    func unsupportedBrandWithoutScheme_reportsFullURL() async {
+        let reportRepository = RecordingReportRepository()
+        let client = makeClient(
+            scanRepository: FailingScanRepository(),
+            dumpRepository: RecordingDumpRepository(),
+            reportRepository: reportRepository
+        )
+
+        await ignoreError { _ = try await client.parse("newbrand.example.com/photo/123?token=a") }
+
+        #expect(await reportRepository.waitForReportCount(1))
+        #expect(await reportRepository.reports.map(\.sourceURL.absoluteString) == ["https://newbrand.example.com/photo/123?token=a"])
+    }
+
     @Test("알림 전송에 실패하면 한 번 다시 보낸다")
     func reportFailure_retriesOnce() async {
         let reportRepository = RecordingReportRepository(failureCount: 1)
@@ -380,6 +425,21 @@ struct QRCodeScannerClientTests {
 
         #expect(await reportRepository.waitForReportCount(1))
         #expect(await reportRepository.reports.map(\.sourceURL.lastPathComponent) == ["next"])
+    }
+}
+
+extension QRCodeScannerClientTests {
+    enum NonWebGuidance: Sendable {
+        case invalidURL
+        case unsupportedBrand
+
+        init?(_ error: any Error) {
+            switch error as? QRParseError {
+            case .invalidURL: self = .invalidURL
+            case .unsupportedBrand: self = .unsupportedBrand
+            default: return nil
+            }
+        }
     }
 }
 

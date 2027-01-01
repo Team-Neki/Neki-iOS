@@ -51,7 +51,7 @@ struct DefaultQRCodeScanRepository: QRCodeScanRepository {
 private extension DefaultQRCodeScanRepository {
     func strategy(for qrCodeURL: URL) -> QRCodeParsingStrategy? {
         guard let host = qrCodeURL.host() else { return nil }
-        return strategies.first { $0.canHandle(host: host) }
+        return strategies.first { $0.brand.supports(host: host) }
     }
 
     func isValidImageData(_ data: Data) -> Bool {

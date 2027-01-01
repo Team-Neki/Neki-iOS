@@ -994,6 +994,30 @@ struct MapFeatureTests {
         #expect(store.markerLayoutCoordinates == expectedCoordinates)
     }
 
+    @Test("영역 조회 결과를 나눠 받아도 화면 밖 즐겨찾기의 배치 좌표를 남긴다")
+    func photoBoothChunks_keepOffscreenFavoriteLayoutCoordinates() async {
+        let store = makeStore()
+        let coordinate = favoritePhotoBooth.coordinate
+        let chunks = ["first", "second"].map {
+            PhotoBooth(id: $0, brand: photoism, name: $0, coordinate: coordinate, address: "주소")
+        }
+        await showFavoritePhotoBooth(in: store)
+        await store.send(.didTapFavoriteMarkerFilterButton).finish()
+        // 즐겨찾기가 화면 밖으로 나가도록 지도를 옮깁니다.
+        await store.send(.cameraMotionEnded(
+            bounds(centeredAt: .init(latitude: coordinate.latitude + 1, longitude: coordinate.longitude)),
+            zoomLevel: 14
+        )).finish()
+
+        store.send(.fetchPhotoBooths(bounds: gangnamBounds))
+        for chunk in chunks {
+            await store.send(.photoBoothChunkLoaded([chunk], generation: store.photoBoothFetchContext.generation)).finish()
+        }
+
+        #expect(Array(store.visiblePhotoBooths.ids) == chunks.map(\.id))
+        #expect(Set(store.markerLayoutCoordinates.keys) == Set(chunks.map(\.id) + [favoritePhotoBooth.id]))
+    }
+
     @Test("그리지 않기로 한 즐겨찾기는 배치 좌표에도 담지 않는다")
     func layoutCoordinates_excludeHiddenFavorites() async {
         let store = makeStore()

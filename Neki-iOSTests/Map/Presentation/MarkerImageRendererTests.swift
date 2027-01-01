@@ -10,7 +10,7 @@ import UIKit
 @testable import Neki_iOS
 
 struct MarkerImageRendererTests {
-    /// 배지를 그릴 때마다 SVG를 새로 그리면 이 테스트를 실행하는 프로세스가 SIGSEGV로 종료됩니다.
+    /// 배지를 그릴 때마다 SVG를 새로 그리면 이 테스트를 실행하는 프로세스가 SIGSEGV로 종료될 수 있습니다.
     @Test("일반·선택 즐겨찾기 마커를 동시에 그려도 종료되지 않는다")
     func favoriteMarkers_renderConcurrently() async {
         let displayScale: CGFloat = 3

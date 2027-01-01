@@ -35,6 +35,43 @@ private enum MarkerLayout {
     static let gradientColors: [UIColor] = [.darkGray, .black]
 }
 
+/// 즐겨찾기 배지를 마커 크기와 화면 배율별 비트맵으로 미리 만들어 재사용합니다.
+///
+/// 배지 에셋은 벡터를 유지하는 SVG라서 여러 스레드가 동시에 그리면 앱이 종료될 수 있습니다.
+/// 비트맵을 따로따로 만들면 첫 생성이 겹칠 때 같은 문제가 생기므로, `shared`를 초기화할 때 한 번에 모두 만듭니다.
+private struct FavoriteBadgeImages {
+    static let shared = FavoriteBadgeImages()
+
+    private let normal2x: UIImage
+    private let normal3x: UIImage
+    private let selected2x: UIImage
+    private let selected3x: UIImage
+
+    private init() {
+        let source = UIImage(resource: .iconFavoriteBooth)
+        normal2x = Self.makeBitmap(from: source, size: MarkerLayout.normalFavoriteBadgeSize, scale: 2)
+        normal3x = Self.makeBitmap(from: source, size: MarkerLayout.normalFavoriteBadgeSize, scale: 3)
+        selected2x = Self.makeBitmap(from: source, size: MarkerLayout.selectedFavoriteBadgeSize, scale: 2)
+        selected3x = Self.makeBitmap(from: source, size: MarkerLayout.selectedFavoriteBadgeSize, scale: 3)
+    }
+
+    func image(isSelected: Bool, displayScale: CGFloat) -> UIImage {
+        let usesHighestScale = displayScale > 2
+        if isSelected { return usesHighestScale ? selected3x : selected2x }
+        return usesHighestScale ? normal3x : normal2x
+    }
+
+    private static func makeBitmap(from source: UIImage, size: CGFloat, scale: CGFloat) -> UIImage {
+        let canvasSize = CGSize(width: size, height: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
+            source.draw(in: CGRect(origin: .zero, size: canvasSize))
+        }
+    }
+}
+
 enum MarkerImageRenderer {
     /// 지도 SDK가 실제로 배치하는 아이콘의 pt 크기입니다.
     ///
@@ -183,7 +220,7 @@ enum MarkerImageRenderer {
 
             guard isFavorite else { return }
 
-            let badgeImage = UIImage(resource: .iconFavoriteBooth)
+            let badgeImage = FavoriteBadgeImages.shared.image(isSelected: isSelected, displayScale: displayScale)
             let badgeRect = CGRect(
                 x: imageRect.maxX - favoriteBadgeSize / 2 + favoriteBadgeOffset.width,
                 y: imageRect.minY - favoriteBadgeSize / 2 + favoriteBadgeOffset.height,

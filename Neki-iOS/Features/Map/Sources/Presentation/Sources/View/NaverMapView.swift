@@ -102,6 +102,7 @@ struct NaverMapRepresentable: UIViewRepresentable {
         context.coordinator.updateMarkers(
             mapView: uiView.mapView,
             photoBooths: store.visiblePhotoBooths,
+            layoutCoordinates: store.markerLayoutCoordinates,
             selectedBoothID: store.selectedBooth?.id
         )
         
@@ -389,6 +390,7 @@ extension NaverMapRepresentable {
         func updateMarkers(
             mapView: NMFMapView,
             photoBooths: IdentifiedArrayOf<PhotoBooth>,
+            layoutCoordinates: [BoothID: GeographicCoordinate],
             selectedBoothID: BoothID?
         ) {
             if clusterer == nil { setupClusterer(mapView: mapView) }
@@ -398,11 +400,12 @@ extension NaverMapRepresentable {
             }
             guard lastRenderedMarkerStatesByID != markerStatesByID
                     || lastSelectedBoothID != selectedBoothID
+                    || lastMarkerArrangement?.coordinates != layoutCoordinates
             else { return }
             lastRenderedMarkerStatesByID = markerStatesByID
             leafUpdater.updateState(photoBooths: photoBooths, selectedBoothID: selectedBoothID)
 
-            let arrangement = markerArrangement(for: photoBooths)
+            let arrangement = markerArrangement(for: layoutCoordinates)
             let markerTags = BoothClusterTag.tags(
                 for: photoBooths,
                 overlappingGroups: arrangement.groups,
@@ -460,13 +463,10 @@ extension NaverMapRepresentable {
             }
         }
 
-        /// POI 구성과 좌표가 그대로면 이전에 계산한 배치를 재사용합니다.
+        /// 배치할 POI의 구성과 좌표가 그대로면 이전에 계산한 배치를 재사용합니다.
         private func markerArrangement(
-            for photoBooths: IdentifiedArrayOf<PhotoBooth>
+            for coordinates: [BoothID: GeographicCoordinate]
         ) -> OverlappingMarkerArrangement<BoothID> {
-            let coordinates = photoBooths.reduce(into: [BoothID: GeographicCoordinate]()) {
-                $0[$1.id] = $1.coordinate
-            }
             if let lastMarkerArrangement, lastMarkerArrangement.coordinates == coordinates {
                 return lastMarkerArrangement.arrangement
             }

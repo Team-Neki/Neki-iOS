@@ -94,6 +94,13 @@ public struct MapFeature {
         }
     }
 
+    /// 지도에 그릴 부스와, 겹치는 마커의 배치를 계산할 부스의 좌표입니다.
+    public struct MapMarkers {
+        var photoBooths: IdentifiedArrayOf<PhotoBooth> = []
+        /// 그릴 부스를 모두 포함하며, 화면 밖이라 그리지 않는 즐겨찾기도 담습니다.
+        var layoutCoordinates: [PhotoBooth.ID: GeographicCoordinate] = [:]
+    }
+
     struct PhotoBoothFetchContext: Equatable {
         private(set) var generation: UInt = .zero
         private(set) var bounds: GeographicBoundingBox?
@@ -201,6 +208,10 @@ public struct MapFeature {
         // Data
         var photoBooths: IdentifiedArrayOf<PhotoBooth> = []
         var visiblePhotoBooths: IdentifiedArrayOf<PhotoBooth> = []
+        /// 겹치는 마커의 배치를 계산할 부스의 좌표입니다. ``visiblePhotoBooths``와 함께 갱신합니다.
+        ///
+        /// 화면 밖이라 그리지 않는 즐겨찾기도 담아, 즐겨찾기가 화면에 드나들어도 남은 마커의 위치가 바뀌지 않게 합니다.
+        var markerLayoutCoordinates: [PhotoBooth.ID: GeographicCoordinate] = [:]
         var photoBoothFetchContext = PhotoBoothFetchContext()
         /// 고른 검색 후보로 부스 목록을 조회한 차수입니다.
         ///
@@ -274,12 +285,12 @@ public struct MapFeature {
         case fetchFavoritePhotoBooths
         case favoritePhotoBoothsResponse(Result<[PhotoBooth], Error>, generation: Int)
         case refreshVisibleMapPhotoBooths
-        case didUpdateVisibleMapPhotoBooths(IdentifiedArrayOf<PhotoBooth>)
+        case didUpdateVisibleMapPhotoBooths(MapMarkers)
         case startBackgroundCalculation
         case processNewChunk([PhotoBooth], includesFavoriteBooths: Bool, generation: UInt)
-        case appendProcessedChunk(map: [PhotoBooth], list: [PhotoBooth], generation: UInt)
+        case appendProcessedChunk(map: MapMarkers, list: [PhotoBooth], generation: UInt)
         case didFinishBackgroundCalculation(
-            map: IdentifiedArrayOf<PhotoBooth>,
+            map: MapMarkers,
             list: IdentifiedArrayOf<PhotoBooth>,
             favoriteList: IdentifiedArrayOf<PhotoBooth>,
             distances: [GeographicCoordinate: GeographicDistance],
@@ -608,7 +619,7 @@ public struct MapFeature {
                 state.photoBoothFetchContext.markChunkReceived()
                 if isFirstBatch {
                     state.photoBooths = IdentifiedArray(uniqueElements: chunk)
-                    state.visiblePhotoBooths = []
+                    setMapMarkers(MapMarkers(), in: &state)
                     state.photoBoothListState.visibleBooths = []
                 } else {
                     state.photoBooths.append(contentsOf: chunk)
@@ -623,7 +634,7 @@ public struct MapFeature {
                 let currentBounds = state.currentBounds
                 let isFavoriteMarkerFilterEnabled = state.isFavoriteMarkerFilterEnabled
                 return .run { send in
-                    let visibleMapBooths = Self.visibleMapPhotoBooths(
+                    let mapMarkers = Self.mapMarkers(
                         mapBooths: mapBooths,
                         favoriteBooths: favoriteBooths,
                         activeBrandIDs: activeBrandIDs,
@@ -633,7 +644,7 @@ public struct MapFeature {
                     let visibleListBooths = Self.visibleListPhotoBooths(mapBooths, activeBrandIDs: activeBrandIDs)
                     guard Task.isCancelled == false else { return }
                     await send(.appendProcessedChunk(
-                        map: Array(visibleMapBooths),
+                        map: mapMarkers,
                         list: Array(visibleListBooths),
                         generation: generation
                     ))
@@ -643,8 +654,8 @@ public struct MapFeature {
             case let .appendProcessedChunk(map, list, generation):
                 guard state.photoBoothFetchContext.generation == generation else { return .none }
                 var mergedMap: [PhotoBooth] = []
-                mergedMap.reserveCapacity(map.count)
-                map.forEach { mergedMap.append(photoBoothPreservingFavoriteState($0, state: state)) }
+                mergedMap.reserveCapacity(map.photoBooths.count)
+                map.photoBooths.forEach { mergedMap.append(photoBoothPreservingFavoriteState($0, state: state)) }
                 var mergedList: [PhotoBooth] = []
                 mergedList.reserveCapacity(list.count)
                 list.forEach { mergedList.append(photoBoothPreservingFavoriteState($0, state: state)) }
@@ -653,6 +664,7 @@ public struct MapFeature {
                     if state.visiblePhotoBooths[id: photoBooth.id] != nil { state.visiblePhotoBooths[id: photoBooth.id] = photoBooth }
                     else { state.visiblePhotoBooths.append(photoBooth) }
                 }
+                state.markerLayoutCoordinates.merge(map.layoutCoordinates) { _, new in new }
                 mergedList.forEach { photoBooth in
                     if state.photoBoothListState.visibleBooths[id: photoBooth.id] != nil { state.photoBoothListState.visibleBooths[id: photoBooth.id] = photoBooth }
                     else { state.photoBoothListState.visibleBooths.append(photoBooth) }
@@ -750,19 +762,19 @@ public struct MapFeature {
                 let currentBounds = state.currentBounds
                 let isFavoriteMarkerFilterEnabled = state.isFavoriteMarkerFilterEnabled
                 return .run { send in
-                    let visibleMapBooths = Self.visibleMapPhotoBooths(
+                    let mapMarkers = Self.mapMarkers(
                         mapBooths: mapBooths,
                         favoriteBooths: favoriteBooths,
                         activeBrandIDs: activeBrandIDs,
                         currentBounds: currentBounds,
                         isFavoriteMarkerFilterEnabled: isFavoriteMarkerFilterEnabled
                     )
-                    await send(.didUpdateVisibleMapPhotoBooths(visibleMapBooths))
+                    await send(.didUpdateVisibleMapPhotoBooths(mapMarkers))
                 }
                 .cancellable(id: CancelID.mapMarkerViewportCalculation, cancelInFlight: true)
 
-            case let .didUpdateVisibleMapPhotoBooths(photoBooths):
-                state.visiblePhotoBooths = photoBooths
+            case let .didUpdateVisibleMapPhotoBooths(mapMarkers):
+                setMapMarkers(mapMarkers, in: &state)
                 return .none
 
             case .startBackgroundCalculation:
@@ -786,10 +798,10 @@ public struct MapFeature {
                             distances = distances.filter { retainedCoordinates.contains($0.key) }
                         }
                     }
-                    let visibleMapBooths: IdentifiedArrayOf<PhotoBooth>
+                    let mapMarkers: MapMarkers
                     let visibleListBooths: IdentifiedArrayOf<PhotoBooth>
                     let visibleFavoriteBooths: IdentifiedArrayOf<PhotoBooth>
-                    visibleMapBooths = Self.visibleMapPhotoBooths(
+                    mapMarkers = Self.mapMarkers(
                         mapBooths: mapBooths,
                         favoriteBooths: favoriteMarkerBooths,
                         activeBrandIDs: activeBrandIDs,
@@ -819,7 +831,7 @@ public struct MapFeature {
                     }
                     try Task.checkCancellation()
                     await send(.didFinishBackgroundCalculation(
-                        map: visibleMapBooths,
+                        map: mapMarkers,
                         list: visibleListBooths,
                         favoriteList: visibleFavoriteBooths,
                         distances: distances,
@@ -835,7 +847,7 @@ public struct MapFeature {
                 guard state.searchResultFetchGeneration == searchResultFetchGeneration,
                       state.photoBoothListState.favoriteSortCoordinate == sortCoordinate,
                       state.photoBoothListState.favoriteSortOrder == sortOrder else { return .none }
-                state.visiblePhotoBooths = map
+                setMapMarkers(map, in: &state)
                 state.photoBoothListState.favoriteDistances = distances
                 return .merge(
                     .send(.photoBoothListAction(.setVisibleBooths(list))),
@@ -983,7 +995,7 @@ public struct MapFeature {
                 // 이 조회가 영역 조회를 대신하므로, 진행 중인 영역 조회 결과가 덮어쓰지 않도록 세대를 무효화하고 취소합니다.
                 state.photoBoothFetchContext.invalidate()
                 state.photoBooths = []
-                state.visiblePhotoBooths = []
+                setMapMarkers(MapMarkers(), in: &state)
                 state.photoBoothListState.visibleBooths = []
 
                 state.searchResultFetchGeneration &+= 1
@@ -1126,32 +1138,41 @@ private extension MapFeature {
         return IdentifiedArray(uniqueElements: photoBooths)
     }
 
-    static func visibleMapPhotoBooths(
+    /// 그릴 마커와 배치 좌표가 서로 다른 시점의 값이 되지 않도록 함께 바꿉니다.
+    func setMapMarkers(_ mapMarkers: MapMarkers, in state: inout State) {
+        state.visiblePhotoBooths = mapMarkers.photoBooths
+        state.markerLayoutCoordinates = mapMarkers.layoutCoordinates
+    }
+
+    /// 지도에 그릴 부스와, 겹치는 마커의 배치를 계산할 좌표를 만듭니다.
+    ///
+    /// 즐겨찾기는 현재 화면 영역에 있는 부스만 그리지만, 배치 좌표에는 화면 밖의 부스도 담습니다.
+    static func mapMarkers(
         mapBooths: IdentifiedArrayOf<PhotoBooth>,
         favoriteBooths: IdentifiedArrayOf<PhotoBooth>,
         activeBrandIDs: Set<PhotoBoothBrand.ID>,
         currentBounds: GeographicBoundingBox?,
         isFavoriteMarkerFilterEnabled: Bool
-    ) -> IdentifiedArrayOf<PhotoBooth> {
+    ) -> MapMarkers {
         var visibleBooths: [PhotoBooth] = []
         var visibleIndexByID: [PhotoBooth.ID: Int] = [:]
+        var layoutCoordinates: [PhotoBooth.ID: GeographicCoordinate] = [:]
         let estimatedCapacity = isFavoriteMarkerFilterEnabled ? favoriteBooths.count : mapBooths.count + favoriteBooths.count
         visibleBooths.reserveCapacity(estimatedCapacity)
         visibleIndexByID.reserveCapacity(estimatedCapacity)
+        layoutCoordinates.reserveCapacity(estimatedCapacity)
 
         if isFavoriteMarkerFilterEnabled == false {
             for photoBooth in mapBooths {
                 guard isActiveBrand(photoBooth.brand, activeBrandIDs: activeBrandIDs) else { continue }
                 visibleIndexByID[photoBooth.id] = visibleBooths.count
                 visibleBooths.append(photoBooth)
+                layoutCoordinates[photoBooth.id] = photoBooth.coordinate
             }
         }
 
-        guard let currentBounds else { return IdentifiedArray(uniqueElements: visibleBooths) }
-
         for photoBooth in favoriteBooths {
             guard photoBooth.isFavorite else { continue }
-            guard currentBounds.contains(photoBooth.coordinate) else { continue }
             guard isActiveBrand(photoBooth.brand, activeBrandIDs: activeBrandIDs) else { continue }
 
             // 지도 부스(영역 조회나 검색 결과)에 같은 부스가 있으면 그 부스의 거리를 그대로 두고 하트만 켭니다.
@@ -1163,6 +1184,8 @@ private extension MapFeature {
             } else {
                 markerBooth = photoBooth
             }
+            layoutCoordinates[photoBooth.id] = markerBooth.coordinate
+            guard let currentBounds, currentBounds.contains(photoBooth.coordinate) else { continue }
 
             if let index = visibleIndexByID[photoBooth.id] {
                 visibleBooths[index] = markerBooth
@@ -1172,7 +1195,10 @@ private extension MapFeature {
             }
         }
 
-        return IdentifiedArray(uniqueElements: visibleBooths)
+        return MapMarkers(
+            photoBooths: IdentifiedArray(uniqueElements: visibleBooths),
+            layoutCoordinates: layoutCoordinates
+        )
     }
 
     static func visibleListPhotoBooths(
@@ -1314,7 +1340,7 @@ private extension MapFeature {
         // 한 지점으로 좁혀지지 않은 부스 검색도 결과 시트로 보여 주므로 기존 탭과 필터를 섞지 않습니다.
         resetTabAndFilters(&state)
         state.photoBooths = IdentifiedArray(uniqueElements: photoBooths)
-        state.visiblePhotoBooths = []
+        setMapMarkers(MapMarkers(), in: &state)
         // 바로 위에서 필터를 풀었으므로 목록은 계산하지 않아도 결과 그대로입니다.
         // 계산이 끝날 때까지 비워 두면 그 사이 시트가 0곳과 결과 없음 안내를 그리므로 바로 채웁니다. 지도 마커는 영역 계산을 기다립니다.
         state.photoBoothListState.visibleBooths = state.photoBooths

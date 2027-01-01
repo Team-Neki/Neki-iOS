@@ -464,7 +464,7 @@ struct MapFeatureTests {
 
         let staleBooth = makePhotoBooth(id: "9")
         store.send(.didFinishBackgroundCalculation(
-            map: [staleBooth],
+            map: .init(photoBooths: [staleBooth]),
             list: [staleBooth],
             favoriteList: [],
             distances: [:],
@@ -478,7 +478,7 @@ struct MapFeatureTests {
 
         let currentBooth = makePhotoBooth(id: "8")
         store.send(.didFinishBackgroundCalculation(
-            map: [currentBooth],
+            map: .init(photoBooths: [currentBooth]),
             list: [currentBooth],
             favoriteList: [],
             distances: [:],
@@ -934,6 +934,112 @@ struct MapFeatureTests {
         await store.send(.favoritePhotoBoothsResponse(.success([]), generation: store.favoriteFetchGeneration)).finish()
         #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.isFavorite == true)
         #expect(store.photoBoothListState.favoriteBooths[id: regionFavoritePhotoBooth.id]?.nearbyDistance == nil)
+    }
+
+    @Test("즐겨찾기가 화면을 드나들면 화면 안의 마커만 그리되 배치 좌표는 그대로 두며, 하트 필터를 켜도 꺼도 같다", arguments: [true, false])
+    func favoriteMarker_crossingViewport_keepsLayoutCoordinates(isFavoriteMarkerFilterEnabled: Bool) async {
+        let store = makeStore()
+        // 즐겨찾기 부스의 약 1m 북쪽에 있어 지도에서 겹치는 부스입니다.
+        let neighbor = PhotoBooth(
+            id: "neighbor",
+            brand: photoism,
+            name: "이웃점",
+            coordinate: .init(
+                latitude: favoritePhotoBooth.coordinate.latitude + 0.00001,
+                longitude: favoritePhotoBooth.coordinate.longitude
+            ),
+            address: "주소",
+            isFavorite: isFavoriteMarkerFilterEnabled
+        )
+        let wholeBounds = bounds(centeredAt: favoritePhotoBooth.coordinate)
+        // 두 부스 사이가 화면의 아래쪽 경계라 이웃 부스만 화면 안에 있습니다.
+        let neighborOnlyBounds = GeographicBoundingBox(
+            minLatitude: favoritePhotoBooth.coordinate.latitude + 0.000005,
+            minLongitude: wholeBounds.minLongitude,
+            maxLatitude: wholeBounds.maxLatitude,
+            maxLongitude: wholeBounds.maxLongitude
+        )
+        let expectedCoordinates = [
+            favoritePhotoBooth.id: favoritePhotoBooth.coordinate,
+            neighbor.id: neighbor.coordinate
+        ]
+
+        if isFavoriteMarkerFilterEnabled {
+            await store.send(.cameraMotionEnded(wholeBounds, zoomLevel: 20)).finish()
+            await store.send(.favoritePhotoBoothsResponse(
+                .success([favoritePhotoBooth, neighbor]),
+                generation: store.favoriteFetchGeneration
+            )).finish()
+        } else {
+            await store.send(.didTapFavoriteMarkerFilterButton).finish()
+            store.send(.fetchPhotoBooths(bounds: gangnamBounds))
+            await store.send(.photoBoothChunkLoaded([neighbor], generation: store.photoBoothFetchContext.generation)).finish()
+            #expect(store.markerLayoutCoordinates == [neighbor.id: neighbor.coordinate])
+            await showFavoritePhotoBooth(in: store)
+        }
+        #expect(store.isFavoriteMarkerFilterEnabled == isFavoriteMarkerFilterEnabled)
+        #expect(Set(store.visiblePhotoBooths.ids) == [favoritePhotoBooth.id, neighbor.id])
+        #expect(store.markerLayoutCoordinates == expectedCoordinates)
+
+        await store.send(.cameraMotionChanged(neighborOnlyBounds, zoomLevel: 20)).finish()
+        #expect(Array(store.visiblePhotoBooths.ids) == [neighbor.id])
+        #expect(store.markerLayoutCoordinates == expectedCoordinates)
+
+        await store.send(.cameraMotionEnded(neighborOnlyBounds, zoomLevel: 20)).finish()
+        #expect(Array(store.visiblePhotoBooths.ids) == [neighbor.id])
+        #expect(store.markerLayoutCoordinates == expectedCoordinates)
+
+        await store.send(.cameraMotionEnded(wholeBounds, zoomLevel: 20)).finish()
+        #expect(Set(store.visiblePhotoBooths.ids) == [favoritePhotoBooth.id, neighbor.id])
+        #expect(store.markerLayoutCoordinates == expectedCoordinates)
+    }
+
+    @Test("영역 조회 결과를 나눠 받아도 화면 밖 즐겨찾기의 배치 좌표를 남긴다")
+    func photoBoothChunks_keepOffscreenFavoriteLayoutCoordinates() async {
+        let store = makeStore()
+        let coordinate = favoritePhotoBooth.coordinate
+        let chunks = ["first", "second"].map {
+            PhotoBooth(id: $0, brand: photoism, name: $0, coordinate: coordinate, address: "주소")
+        }
+        await showFavoritePhotoBooth(in: store)
+        await store.send(.didTapFavoriteMarkerFilterButton).finish()
+        // 즐겨찾기가 화면 밖으로 나가도록 지도를 옮깁니다.
+        await store.send(.cameraMotionEnded(
+            bounds(centeredAt: .init(latitude: coordinate.latitude + 1, longitude: coordinate.longitude)),
+            zoomLevel: 14
+        )).finish()
+
+        store.send(.fetchPhotoBooths(bounds: gangnamBounds))
+        for chunk in chunks {
+            await store.send(.photoBoothChunkLoaded([chunk], generation: store.photoBoothFetchContext.generation)).finish()
+        }
+
+        #expect(Array(store.visiblePhotoBooths.ids) == chunks.map(\.id))
+        #expect(Set(store.markerLayoutCoordinates.keys) == Set(chunks.map(\.id) + [favoritePhotoBooth.id]))
+    }
+
+    @Test("그리지 않기로 한 즐겨찾기는 배치 좌표에도 담지 않는다")
+    func layoutCoordinates_excludeHiddenFavorites() async {
+        let store = makeStore()
+        let otherBrandFavorite = PhotoBooth(
+            id: "other-brand",
+            brand: life4cut,
+            name: "다른 브랜드점",
+            coordinate: favoritePhotoBooth.coordinate,
+            address: "주소",
+            isFavorite: true
+        )
+        await store.send(.cameraMotionEnded(bounds(centeredAt: favoritePhotoBooth.coordinate), zoomLevel: 20)).finish()
+        await store.send(.favoritePhotoBoothsResponse(
+            .success([favoritePhotoBooth, otherBrandFavorite]),
+            generation: store.favoriteFetchGeneration
+        )).finish()
+        // 브랜드 필터에 맞지 않는 즐겨찾기는 자리를 차지하지 않습니다.
+        #expect(Array(store.markerLayoutCoordinates.keys) == [favoritePhotoBooth.id])
+
+        // 후보를 고르고 결과를 기다리는 동안에는 즐겨찾기를 그리지 않습니다.
+        selectCandidate(regionCandidate, in: store)
+        #expect(store.markerLayoutCoordinates.isEmpty)
     }
 
     @Test("즐겨찾기 추가·해제 요청이 성공하면 부스 이름과 브랜드 이름에 브랜드 ID를 더해 남긴다")

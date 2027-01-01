@@ -39,12 +39,10 @@ fileprivate enum Constants {
     static let brandClusteringThreshold: Double = 14.0
     /// 이 줌까지 가까운 POI의 SDK 클러스터링을 유지합니다.
     static let overlappingMarkerExpansionZoom: Int = 18
-    /// 최대 줌에서 마커 간격이 과도하게 확대되지 않도록 고정 지리 좌표를 계산합니다.
-    static let overlappingMarkerLayoutZoom = maxZoomLevel
-    /// 최대 줌에서 서로 다른 마커를 터치할 수 있도록 확보할 최소 중심 간격입니다.
+    /// 그룹이 펼쳐지기 시작하는 줌부터 마커를 터치할 수 있도록, 이 줌을 기준으로 간격을 벌립니다.
+    static let overlappingMarkerLayoutZoom = Double(overlappingMarkerExpansionZoom + 1)
+    /// 서로 다른 마커를 터치할 수 있도록 확보할 최소 중심 간격입니다.
     static let overlappingMarkerSeparationSize = CGSize(width: 44, height: 44)
-    /// 이 거리 이내의 가까운 좌표를 같은 위치로 취급합니다.
-    static let overlappingMarkerMaximumDistanceMeters: Double = 1
     static let favoriteMarkerViewportUpdateInterval: TimeInterval = 0.15
     
     // Search Field
@@ -272,6 +270,10 @@ extension NaverMapRepresentable {
         }()
 
         private var currentKeyByID: [BoothID: BoothClusteringKey] = [:]
+        private var lastMarkerArrangement: (
+            coordinates: [BoothID: GeographicCoordinate],
+            arrangement: OverlappingMarkerArrangement<BoothID>
+        )?
         private var clusteredMarkerStateByID: [BoothID: PhotoBoothMarkerPresentationState] = [:]
         private var visibleBoothIDs: Set<BoothID> = []
         private var lastRenderedMarkerStatesByID: [BoothID: PhotoBoothMarkerPresentationState]?
@@ -400,27 +402,18 @@ extension NaverMapRepresentable {
             lastRenderedMarkerStatesByID = markerStatesByID
             leafUpdater.updateState(photoBooths: photoBooths, selectedBoothID: selectedBoothID)
 
-            let newOverlappingGroups = OverlappingMarkerGroupResolver.groups(
-                elements: photoBooths,
-                id: \.id,
-                coordinate: \.coordinate,
-                maximumDistanceMeters: Constants.overlappingMarkerMaximumDistanceMeters
-            )
-            let markerPositions = makeMarkerPositions(
-                photoBooths: photoBooths,
-                overlappingGroups: newOverlappingGroups
-            )
-            let markerTags = makeMarkerTags(
-                photoBooths: photoBooths,
-                overlappingGroups: newOverlappingGroups
+            let arrangement = markerArrangement(for: photoBooths)
+            let markerTags = BoothClusterTag.tags(
+                for: photoBooths,
+                overlappingGroups: arrangement.groups,
+                selectedBoothID: selectedBoothID
             )
             let allIDs = Set(photoBooths.ids)
 
             updateClusteredMarkers(
                 photoBooths: photoBooths,
-                markerPositions: markerPositions,
-                markerTags: markerTags,
-                selectedBoothID: selectedBoothID
+                arrangedCoordinates: arrangement.coordinates,
+                markerTags: markerTags
             )
 
             for id in visibleBoothIDs.subtracting(allIDs) {
@@ -433,26 +426,22 @@ extension NaverMapRepresentable {
 
         private func updateClusteredMarkers(
             photoBooths: IdentifiedArrayOf<PhotoBooth>,
-            markerPositions: [BoothID: NMGLatLng],
-            markerTags: [BoothID: BoothClusterTag],
-            selectedBoothID: BoothID?
+            arrangedCoordinates: [BoothID: GeographicCoordinate],
+            markerTags: [BoothID: BoothClusterTag]
         ) {
             let photoBoothIDs = Set(photoBooths.ids)
             let removedIDs = currentKeyByID.keys.filter { photoBoothIDs.contains($0) == false }
             var keysToRemove = removedIDs.compactMap { currentKeyByID[$0] }
             var keysToAdd: [BoothClusteringKey: NSObject] = [:]
-            let selectionChanged = lastSelectedBoothID != selectedBoothID
 
             for booth in photoBooths {
-                let position = markerPositions[booth.id]
-                    ?? NMGLatLng(lat: booth.coordinate.latitude, lng: booth.coordinate.longitude)
+                let coordinate = arrangedCoordinates[booth.id] ?? booth.coordinate
+                let position = NMGLatLng(lat: coordinate.latitude, lng: coordinate.longitude)
                 let tag = markerTags[booth.id] ?? BoothClusterTag(brandID: booth.brand.id)
                 let state = PhotoBoothMarkerPresentationState(booth: booth)
                 let markerChanged = clusteredMarkerStateByID[booth.id] != state
-                let selectionAffectsMarker = selectionChanged
-                    && (booth.id == selectedBoothID || booth.id == lastSelectedBoothID)
                 let registrationChanged = currentKeyByID[booth.id]?.matches(position: position, tag: tag) != true
-                guard registrationChanged || markerChanged || selectionAffectsMarker else { continue }
+                guard registrationChanged || markerChanged else { continue }
 
                 if let oldKey = currentKeyByID[booth.id] {
                     keysToRemove.append(oldKey)
@@ -471,55 +460,27 @@ extension NaverMapRepresentable {
             }
         }
 
-        private func makeMarkerPositions(
-            photoBooths: IdentifiedArrayOf<PhotoBooth>,
-            overlappingGroups: [GeographicCoordinate: [BoothID]]
-        ) -> [BoothID: NMGLatLng] {
-            var positions = photoBooths.reduce(into: [BoothID: NMGLatLng]()) { result, booth in
-                result[booth.id] = NMGLatLng(
-                    lat: booth.coordinate.latitude,
-                    lng: booth.coordinate.longitude
-                )
+        /// POI 구성과 좌표가 그대로면 이전에 계산한 배치를 재사용합니다.
+        private func markerArrangement(
+            for photoBooths: IdentifiedArrayOf<PhotoBooth>
+        ) -> OverlappingMarkerArrangement<BoothID> {
+            let coordinates = photoBooths.reduce(into: [BoothID: GeographicCoordinate]()) {
+                $0[$1.id] = $1.coordinate
+            }
+            if let lastMarkerArrangement, lastMarkerArrangement.coordinates == coordinates {
+                return lastMarkerArrangement.arrangement
             }
 
-            for (origin, boothIDs) in overlappingGroups {
-                let coordinates = OverlappingMarkerLayout.coordinates(
-                    origin: origin,
-                    count: boothIDs.count,
-                    markerSize: Constants.overlappingMarkerSeparationSize,
-                    minimumGap: .zero,
-                    zoomLevel: Constants.overlappingMarkerLayoutZoom
-                )
-                for (boothID, coordinate) in zip(boothIDs, coordinates) {
-                    positions[boothID] = NMGLatLng(
-                        lat: coordinate.latitude,
-                        lng: coordinate.longitude
-                    )
-                }
-            }
-            return positions
+            let arrangement = OverlappingMarkerArranger.arrange(
+                coordinates: coordinates,
+                markerSize: Constants.overlappingMarkerSeparationSize,
+                separationZoomLevel: Constants.maxZoomLevel,
+                layoutZoomLevel: Constants.overlappingMarkerLayoutZoom
+            )
+            lastMarkerArrangement = (coordinates, arrangement)
+            return arrangement
         }
 
-        private func makeMarkerTags(
-            photoBooths: IdentifiedArrayOf<PhotoBooth>,
-            overlappingGroups: [GeographicCoordinate: [BoothID]]
-        ) -> [BoothID: BoothClusterTag] {
-            var tags = photoBooths.reduce(into: [BoothID: BoothClusterTag]()) { result, booth in
-                result[booth.id] = BoothClusterTag(brandID: booth.brand.id)
-            }
-
-            for boothIDs in overlappingGroups.values {
-                for boothID in boothIDs {
-                    guard let tag = tags[boothID] else { continue }
-                    tags[boothID] = BoothClusterTag(
-                        brandID: tag.brandID,
-                        overlappingGroupID: boothIDs
-                    )
-                }
-            }
-            return tags
-        }
-        
         func applyOverlay(to marker: NMFMarker, overlay: NMFOverlayImage, expectedID: BoothID) {
             guard let currentID = marker.userInfo["identifier"] as? BoothID, currentID == expectedID else { return }
             marker.iconImage = overlay
@@ -555,10 +516,12 @@ extension NaverMapRepresentable {
             firstTag: NSObject?,
             secondTag: NSObject?
         ) -> Bool {
+            let firstTag = firstTag as? BoothClusterTag
+            let secondTag = secondTag as? BoothClusterTag
+            // 선택한 마커는 모든 줌에서 클러스터에 가려지지 않게 합니다.
+            if firstTag?.isSelected == true || secondTag?.isSelected == true { return false }
             if Double(zoom) < Constants.brandClusteringThreshold { return true }
-            guard let firstTag = firstTag as? BoothClusterTag,
-                  let secondTag = secondTag as? BoothClusterTag
-            else { return false }
+            guard let firstTag, let secondTag else { return false }
             let sharesOverlappingGroup = firstTag.overlappingGroupID != nil
                 && firstTag.overlappingGroupID == secondTag.overlappingGroupID
             let sharesBrand = firstTag.brandID != nil && firstTag.brandID == secondTag.brandID
@@ -581,13 +544,33 @@ extension NaverMapRepresentable {
     final class BoothClusterTag: NSObject {
         let brandID: PhotoBoothBrand.ID?
         let overlappingGroupID: [PhotoBooth.ID]?
+        let isSelected: Bool
 
         init(
             brandID: PhotoBoothBrand.ID?,
-            overlappingGroupID: [PhotoBooth.ID]? = nil
+            overlappingGroupID: [PhotoBooth.ID]? = nil,
+            isSelected: Bool = false
         ) {
             self.brandID = brandID
             self.overlappingGroupID = overlappingGroupID
+            self.isSelected = isSelected
+        }
+
+        static func tags(
+            for photoBooths: some Sequence<PhotoBooth>,
+            overlappingGroups: [[PhotoBooth.ID]],
+            selectedBoothID: PhotoBooth.ID?
+        ) -> [PhotoBooth.ID: BoothClusterTag] {
+            let groupsByID = overlappingGroups.reduce(into: [PhotoBooth.ID: [PhotoBooth.ID]]()) { result, group in
+                for boothID in group { result[boothID] = group }
+            }
+            return photoBooths.reduce(into: [:]) { result, booth in
+                result[booth.id] = BoothClusterTag(
+                    brandID: booth.brand.id,
+                    overlappingGroupID: groupsByID[booth.id],
+                    isSelected: booth.id == selectedBoothID
+                )
+            }
         }
 
         override func isEqual(_ object: Any?) -> Bool {
@@ -625,6 +608,7 @@ extension NaverMapRepresentable {
                 && self.position.lng == position.lng
                 && self.tag.brandID == tag.brandID
                 && self.tag.overlappingGroupID == tag.overlappingGroupID
+                && self.tag.isSelected == tag.isSelected
         }
         
         override func isEqual(_ object: Any?) -> Bool {

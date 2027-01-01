@@ -213,7 +213,7 @@ struct MainTabCoordinator {
                 }
                 
             case .qrScannerPresented:
-                state.destination = .qrScan(QRCodeScanFeature.State(user: state.user))
+                state.destination = .qrScan(QRCodeScanFeature.State())
                 return .none
                 
             case .presentPermissionAlert:

@@ -9,6 +9,7 @@ import Foundation
 import Dependencies
 import DependenciesMacros
 
+/// QR 실패를 사용자에게 어떻게 안내할지 나타냅니다. 실제 원인은 `QRParsingFailure.Reason`에 있습니다.
 public enum QRParseError: Error {
     case invalidURL
     case unsupportedBrand
@@ -20,8 +21,9 @@ public enum QRParseError: Error {
 }
 
 public protocol QRCodeScanRepository {
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult
-    func notifyUnsupportedBrand(url: URL, user: User) async throws
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult
+    /// 주소가 지원하는 QR 종류이면 그 종류를 반환합니다.
+    func brand(for qrCodeURL: URL) -> QRCodeBrand?
 }
 
 private enum QRCodeScanRepositoryKey: DependencyKey {

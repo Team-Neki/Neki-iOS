@@ -62,14 +62,19 @@ public final actor DefaultNetworkProvider: NetworkProvider {
             }
             return
         }
-        // Presigned URL 업로드의 기존 응답/오류 계약은 변경하지 않습니다.
+        // Presigned URL 업로드의 기존 계약대로 모든 실패를 `unknownError`로 감쌉니다.
         let request = try endpoint.asURLRequest()
         requestLog(request, policy: endpoint.networkLogPolicy)
         do {
             let (_, response) = try await session.data(for: request, delegate: nil)
             responseLog(data: Data(), response: response, policy: endpoint.networkLogPolicy)
             guard let httpResponse = response as? HTTPURLResponse else { throw NetworkError.responseError }
-            guard (200..<300).contains(httpResponse.statusCode) else { throw NetworkError.networkFail }
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                throw NetworkError.unsuccessfulStatus(
+                    statusCode: httpResponse.statusCode,
+                    retryAfter: httpResponse.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                )
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {

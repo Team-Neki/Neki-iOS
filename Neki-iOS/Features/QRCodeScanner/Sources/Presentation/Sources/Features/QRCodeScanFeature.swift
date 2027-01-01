@@ -14,8 +14,6 @@ import os
 struct QRCodeScanFeature {
     @ObservableState
     struct State {
-        let user: User
-        
         var isLightOn: Bool = false
         var isLoading: Bool = false
         
@@ -47,12 +45,13 @@ struct QRCodeScanFeature {
         
         // System & Alert Actions
         case codeScanned(String)
-        case webViewImageDownloadResult(Result<Data, Error>)
+        /// 웹뷰를 닫고 다른 QR을 읽은 뒤에도 늦게 올 수 있어, 웹뷰를 연 QR 주소를 함께 받습니다.
+        case webViewImageDownloadResult(Result<Data, Error>, qrCodeURL: URL)
         
         // Internal Actions
-        case parseQRResult(Result<ParsedQRResult, Error>)
-        case requestImageProcessing(Data)
-        case imageProcessingResult(ImageUploadEntity?)
+        case parseQRResult(Result<ParsedQRResult, Error>, qrCodeString: String)
+        case requestImageProcessing(Data, qrCodeString: String)
+        case imageProcessingResult(ImageUploadEntity?, qrCodeString: String)
         
         // Delegate Actions
         case addPhotoFromGalleryButtonTapped
@@ -108,53 +107,52 @@ struct QRCodeScanFeature {
                 // MARK: - Scanning Flow
             case .codeScanned(let urlString):
                 guard state.isLoading == false, state.isCameraActive else { return .none }
-                let user = state.user
                 state.isLoading = true
                 Logger.presentation.debug("QR 스캔 감지: \(urlString)")
                 
                 return .run { send in
-                    await send(.parseQRResult(Result { try await qrScannerClient.parse(urlString, user) }))
+                    await send(.parseQRResult(Result { try await qrScannerClient.parse(urlString) }, qrCodeString: urlString))
                 }
                 
-            case let .parseQRResult(.success(parsed)):
+            case let .parseQRResult(.success(parsed), qrCodeString):
                 Logger.domain.info("✅ QR 파싱 성공: \(parsed.brand.description)")
-                return .send(.requestImageProcessing(parsed.originalImage))
+                return .send(.requestImageProcessing(parsed.originalImage, qrCodeString: qrCodeString))
                 
-            case let .parseQRResult(.failure(error)):
+            case let .parseQRResult(.failure(error), _):
                 state.isLoading = false
                 Logger.domain.info("QR 파싱 실패: \(error)")
                 return handleError(error, state: &state)
                 
                 // MARK: - WebView Download Flow
-            case let .webViewImageDownloadResult(.success(data)):
+            case let .webViewImageDownloadResult(.success(data), qrCodeURL):
                 state.isWebViewPresented = false
                 state.isLoading = true
                 Logger.presentation.debug("웹뷰에서 이미지 데이터 수신 성공")
-                return .send(.requestImageProcessing(data))
+                return .send(.requestImageProcessing(data, qrCodeString: qrCodeURL.absoluteString))
                 
-            case let .webViewImageDownloadResult(.failure(error)):
+            case let .webViewImageDownloadResult(.failure(error), qrCodeURL):
                 state.isLoading = false
                 state.isWebViewPresented = false
                 Logger.presentation.error("웹뷰 다운로드 실패: \(error)")
                 // TODO: 토스트
-                return .none
+                return reportWebViewFailure(error, qrCodeURL: qrCodeURL)
                 
                 // MARK: - Image Processing Logic
-            case let .requestImageProcessing(imageData):
+            case let .requestImageProcessing(imageData, qrCodeString):
                 return .run { send in
                     let image = try await qrScannerClient.processImage(imageData)
-                    await send(.imageProcessingResult(image))
+                    await send(.imageProcessingResult(image, qrCodeString: qrCodeString))
                 } catch: { error, send in
                     Logger.domain.error("이미지 처리 실패: \(error)")
-                    await send(.imageProcessingResult(nil))
+                    await send(.imageProcessingResult(nil, qrCodeString: qrCodeString))
                 }
                 
-            case let .imageProcessingResult(image):
+            case let .imageProcessingResult(image, qrCodeString):
                 state.isLoading = false
                 guard let image else {
                     Logger.presentation.error("이미지 압축 실패")
                     // TODO: 토스트
-                    return .none
+                    return reportFailure(.imageProcessingFailed, qrCodeString: qrCodeString)
                 }
                 return .send(.addPhotoFromQRScanner(image))
                 
@@ -162,6 +160,51 @@ struct QRCodeScanFeature {
                 return .none
             }
         }
+    }
+    
+    private func reportFailure(
+        _ reason: QRParsingFailure.Reason,
+        at request: QRParsingFailure.FailedRequest? = nil,
+        qrCodeString: String
+    ) -> Effect<Action> {
+        .run { _ in await qrScannerClient.reportFailure(qrCodeString, reason, request) }
+    }
+    
+    /// 웹뷰 오류를 실패 원인으로 바꿔 알립니다. 알릴 원인인지는 알림 정책이 정합니다.
+    private func reportWebViewFailure(_ error: any Error, qrCodeURL: URL) -> Effect<Action> {
+        let qrCodeString = qrCodeURL.absoluteString
+        if let downloadError = error as? WebViewImageDownloadError {
+            switch downloadError.cause {
+            case let .httpStatus(statusCode):
+                return reportFailure(
+                    .httpStatus(statusCode),
+                    at: .init(stage: .webViewImage, url: downloadError.url),
+                    qrCodeString: qrCodeString
+                )
+            case let .transport(error):
+                return reportFailure(
+                    .init(transportError: error),
+                    at: .init(stage: .webViewImage, url: downloadError.url, transportError: error),
+                    qrCodeString: qrCodeString
+                )
+            }
+        }
+        if let urlError = error as? URLError {
+            return reportFailure(
+                .init(transportError: urlError),
+                at: .init(stage: .webViewPage, url: qrCodeURL, transportError: urlError),
+                qrCodeString: qrCodeString
+            )
+        }
+
+        let nsError = error as NSError
+        // 이미지 주소를 앱이 직접 내려받으려고 페이지 이동을 막아도 이 오류가 오므로 실패로 세지 않습니다.
+        let isNavigationInterruptedByPolicy = nsError.domain == "WebKitErrorDomain" && nsError.code == 102
+        guard isNavigationInterruptedByPolicy == false else { return .none }
+        return reportFailure(
+            .webViewDownloadFailed(domain: nsError.domain, code: nsError.code),
+            qrCodeString: qrCodeString
+        )
     }
     
     private func handleError(_ error: Error, state: inout State) -> Effect<Action> {

@@ -11,6 +11,7 @@ import os
 struct PixPixLinkStrategy: QRCodeParsingStrategy {
     private let session: URLSessionProtocol
 
+    var brand: QRCodeBrand { .pixPixLink }
     var strategyType: ParsingStrategyType { .native }
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
@@ -19,30 +20,19 @@ struct PixPixLinkStrategy: QRCodeParsingStrategy {
         QRCodeBrand.pixPixLink.hostKeywords.contains(normalizedHost)
     }
 
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("PixPixLink 파싱 시도: \(qrCodeURL.absoluteString)")
 
         guard let imageSourceURL = imageSourceURL(from: qrCodeURL) else {
             Logger.domain.warning("PixPixLink 이미지 URL 생성 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
-        do {
-            let (data, response) = try await session.data(for: URLRequest(url: imageSourceURL), delegate: nil)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200..<300).contains(httpResponse.statusCode),
-                  data.isEmpty == false
-            else {
-                Logger.network.warning("PixPixLink 이미지 다운로드 실패 또는 만료. 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-            return ParsedQRResult(brand: .pixPixLink, originalImage: data)
-        } catch let error as QRParseError {
-            throw error
-        } catch {
-            Logger.network.warning("PixPixLink 이미지 다운로드 실패: \(error.localizedDescription)")
-            throw .imageDownloadFailed
-        }
+        return try await downloadImage(
+            for: URLRequest(url: imageSourceURL),
+            using: session,
+            showingOnHTTPError: .fallbackToWebView(qrCodeURL)
+        )
     }
 }
 

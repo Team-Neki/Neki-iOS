@@ -9,6 +9,17 @@ import SwiftUI
 import WebKit
 import os
 
+/// 웹뷰에서 고른 이미지를 앱이 직접 내려받다 난 오류입니다. 페이지를 여는 중에 난 오류와 구분합니다.
+struct WebViewImageDownloadError: Error {
+    enum Cause {
+        case httpStatus(Int)
+        case transport(any Error)
+    }
+
+    let url: URL
+    let cause: Cause
+}
+
 struct DownloadableWebView: UIViewRepresentable {
     let url: URL
     let onDownloadCompleted: (Data) -> Void
@@ -43,9 +54,15 @@ extension DownloadableWebView {
         
         nonisolated func downloadImage(from url: URL) async {
             do {
-                let (data, _) = try await URLSession.shared.data(from: url)
+                let (data, response) = try await URLSession.shared.data(from: url)
+                if let statusCode = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(statusCode) == false {
+                    let error = WebViewImageDownloadError(url: response.url ?? url, cause: .httpStatus(statusCode))
+                    await MainActor.run { parent.onError(error) }
+                    return
+                }
                 await MainActor.run { parent.onDownloadCompleted(data) }
             } catch {
+                let error = WebViewImageDownloadError(url: url, cause: .transport(error))
                 await MainActor.run { parent.onError(error) }
             }
         }

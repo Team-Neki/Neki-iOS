@@ -130,9 +130,9 @@ struct QRCodeScannerView: View {
             
             VStack {
                 DownloadableWebView(url: url) { data in
-                    store.send(.webViewImageDownloadResult(.success(data)))
+                    store.send(.webViewImageDownloadResult(.success(data), qrCodeURL: url))
                 } onError: { error in
-                    store.send(.webViewImageDownloadResult(.failure(error)))
+                    store.send(.webViewImageDownloadResult(.failure(error), qrCodeURL: url))
                 }
                 
                 Button {

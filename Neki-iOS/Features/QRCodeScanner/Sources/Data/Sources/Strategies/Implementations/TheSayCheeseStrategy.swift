@@ -11,6 +11,7 @@ import os
 struct TheSayCheeseStrategy: QRCodeParsingStrategy {
     private let session: URLSessionProtocol
 
+    var brand: QRCodeBrand { .theSayCheese }
     var strategyType: ParsingStrategyType { .native }
 
     init(session: URLSessionProtocol = URLSession.shared) { self.session = session }
@@ -19,30 +20,19 @@ struct TheSayCheeseStrategy: QRCodeParsingStrategy {
         QRCodeBrand.theSayCheese.hostKeywords.contains(normalizedHost)
     }
 
-    func parse(_ qrCodeURL: URL) async throws(QRParseError) -> ParsedQRResult {
+    func parse(_ qrCodeURL: URL) async throws(QRParsingFailure) -> ParsedQRResult {
         Logger.data.debug("더세이치즈 파싱 시도: \(qrCodeURL.absoluteString)")
 
         guard let imageSourceURL = imageSourceURL(from: qrCodeURL) else {
             Logger.domain.warning("더세이치즈 이미지 URL 생성 실패. 웹뷰 폴백.")
-            throw .fallbackToWebView(qrCodeURL)
+            throw failure(.unexpectedStructure, showing: .fallbackToWebView(qrCodeURL))
         }
 
-        do {
-            let (data, response) = try await session.data(for: URLRequest(url: imageSourceURL), delegate: nil)
-
-            if let httpResponse = response as? HTTPURLResponse,
-               (200..<300).contains(httpResponse.statusCode) == false {
-                Logger.network.warning("더세이치즈 이미지 다운로드 실패 (상태코드: \(httpResponse.statusCode)). 웹뷰 폴백.")
-                throw QRParseError.fallbackToWebView(qrCodeURL)
-            }
-
-            return ParsedQRResult(brand: .theSayCheese, originalImage: data)
-        } catch let error as QRParseError {
-            throw error
-        } catch {
-            Logger.network.warning("더세이치즈 이미지 다운로드 실패: \(error.localizedDescription)")
-            throw .imageDownloadFailed
-        }
+        return try await downloadImage(
+            for: URLRequest(url: imageSourceURL),
+            using: session,
+            showingOnHTTPError: .fallbackToWebView(qrCodeURL)
+        )
     }
 }
 

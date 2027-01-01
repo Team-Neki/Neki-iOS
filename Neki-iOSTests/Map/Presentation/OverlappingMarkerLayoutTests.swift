@@ -13,14 +13,13 @@ import Testing
 
 struct OverlappingMarkerLayoutTests {
     private let markerSize = CGSize(width: 44, height: 44)
-    private let minimumGap: CGFloat = .zero
     private let separationZoomLevel: Double = 20
     private let layoutZoomLevel: Double = 19
     private let origin = GeographicCoordinate(latitude: 37.745, longitude: 127.09)
 
     @Test("단독 마커는 원본 화면 좌표를 유지한다")
     func singleMarker_staysAtOrigin() {
-        #expect(OverlappingMarkerLayout.offsets(count: 1, markerSize: markerSize, minimumGap: minimumGap) == [.zero])
+        #expect(OverlappingMarkerLayout.offsets(count: 1, markerSize: markerSize) == [.zero])
     }
 
     @Test("동일 좌표 2·3·7·8개와 과밀 그룹의 상호작용 영역이 겹치지 않는다", arguments: [2, 3, 7, 8, 9, 24])
@@ -80,7 +79,8 @@ struct OverlappingMarkerLayoutTests {
 
     @Test("겹치지 않는 마커는 원본 위치에 둔다")
     func separatedMarkers_stayAtOrigin() {
-        let arrangement = arrange(points: [CGPoint(x: 0, y: 0), CGPoint(x: 44.1, y: 0), CGPoint(x: 0, y: 44.1)])
+        // 44pt 정사각형의 대각선(약 62.2pt)보다 멀면 지도를 어느 방향으로 돌려도 겹치지 않습니다.
+        let arrangement = arrange(points: [CGPoint(x: 0, y: 0), CGPoint(x: 62.3, y: 0), CGPoint(x: 0, y: 62.3)])
 
         #expect(arrangement.groups.isEmpty)
         #expect(arrangement.coordinates.isEmpty)
@@ -97,6 +97,22 @@ struct OverlappingMarkerLayoutTests {
     @Test("상호작용 영역이 조금이라도 겹치면 같은 그룹으로 묶는다")
     func slightlyOverlappingMarkers_joinSameGroup() {
         #expect(arrange(points: [.zero, CGPoint(x: 43.9, y: 43.9)]).groups == [[id(0), id(1)]])
+    }
+
+    @Test("회전하지 않은 지도에서 떨어져 있어도 회전하면 겹치는 마커는 함께 묶는다")
+    func markersCollidingOnlyWhenRotated_joinSameGroup() {
+        let points = [CGPoint.zero, CGPoint(x: 45, y: 0)]
+        let arrangement = arrange(points: points)
+
+        #expect(arrangement.groups == [[id(0), id(1)]])
+        for bearing in stride(from: 0.0, to: 360, by: 15) {
+            #expect(collisionCount(
+                points: points,
+                arrangement: arrangement,
+                zoomLevel: separationZoomLevel,
+                bearing: bearing
+            ) == 0)
+        }
     }
 
     @Test("민락점처럼 1m보다 조금 떨어진 네 지점은 펼쳐지는 줌부터 겹치지 않는다")
@@ -142,7 +158,7 @@ struct OverlappingMarkerLayoutTests {
         #expect(collisionCount(points: points, arrangement: arrangement, zoomLevel: separationZoomLevel) == 0)
     }
 
-    @Test("무작위로 밀집한 마커도 최대 줌에서 겹치지 않는다")
+    @Test("무작위로 밀집한 마커도 최대 줌에서 지도 방향과 무관하게 겹치지 않는다")
     func randomDenseMarkers_areSeparated() {
         var generator = SeededGenerator(state: 463)
 
@@ -156,7 +172,14 @@ struct OverlappingMarkerLayoutTests {
             }
             let arrangement = arrange(points: points)
 
-            #expect(collisionCount(points: points, arrangement: arrangement, zoomLevel: separationZoomLevel) == 0)
+            for bearing in stride(from: 0.0, to: 90, by: 15) {
+                #expect(collisionCount(
+                    points: points,
+                    arrangement: arrangement,
+                    zoomLevel: separationZoomLevel,
+                    bearing: bearing
+                ) == 0)
+            }
         }
     }
 
@@ -358,18 +381,22 @@ struct OverlappingMarkerLayoutTests {
         )
     }
 
-    /// 지정한 줌에서 상호작용 영역이 겹치는 마커 쌍의 수를 셉니다. 좌표 변환 오차로 맞닿은 영역은 겹침으로 보지 않습니다.
+    /// 지정한 줌과 지도 방향에서 상호작용 영역이 겹치는 마커 쌍의 수를 셉니다. 좌표 변환 오차로 맞닿은 영역은 겹침으로 보지 않습니다.
     private func collisionCount(
         points: [CGPoint],
         arrangement: OverlappingMarkerArrangement<String>,
-        zoomLevel: Double
+        zoomLevel: Double,
+        bearing: Double = .zero
     ) -> Int {
         let tolerance: CGFloat = 0.001
+        let center = MapScreenProjection.point(for: origin, zoomLevel: zoomLevel)
+        let rotation = CGAffineTransform(rotationAngle: bearing * .pi / 180)
         let displayPoints = points.enumerated().map { index, point in
-            MapScreenProjection.point(
+            let displayPoint = MapScreenProjection.point(
                 for: arrangement.coordinates[id(index)] ?? coordinate(at: point),
                 zoomLevel: zoomLevel
             )
+            return CGPoint(x: displayPoint.x - center.x, y: displayPoint.y - center.y).applying(rotation)
         }
         return displayPoints.indices.reduce(into: 0) { count, first in
             for second in displayPoints.indices where second > first {
@@ -381,7 +408,7 @@ struct OverlappingMarkerLayoutTests {
     }
 
     private func makeOffsets(count: Int) -> [CGPoint] {
-        OverlappingMarkerLayout.offsets(count: count, markerSize: markerSize, minimumGap: minimumGap)
+        OverlappingMarkerLayout.offsets(count: count, markerSize: markerSize)
     }
 
     private func markerFrame(at offset: CGPoint) -> CGRect {
@@ -391,7 +418,6 @@ struct OverlappingMarkerLayoutTests {
             width: markerSize.width,
             height: markerSize.height
         )
-        .insetBy(dx: -minimumGap / 2, dy: -minimumGap / 2)
     }
 
     private func makePhotoBooth(

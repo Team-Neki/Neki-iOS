@@ -50,6 +50,7 @@ enum OverlappingMarkerArranger {
     /// 표시 위치가 겹치는 마커나 그룹을 합쳐 다시 배치하고, 겹침이 없어질 때까지 반복합니다.
     ///
     /// 그룹은 합쳐지기만 하고 나뉘지 않으므로 반복은 항상 끝납니다.
+    /// 지도를 기울이면 화면 간격이 줄어들므로, 기울이지 않은 지도에서만 겹치지 않습니다.
     ///
     /// - Parameters:
     ///   - coordinates: 식별자별 원본 좌표
@@ -106,23 +107,28 @@ enum OverlappingMarkerArranger {
             x: origins.reduce(.zero) { $0 + $1.x } / count,
             y: origins.reduce(.zero) { $0 + $1.y } / count
         )
-        return OverlappingMarkerLayout.offsets(count: origins.count, markerSize: markerSize, minimumGap: .zero)
+        return OverlappingMarkerLayout.offsets(count: origins.count, markerSize: markerSize)
             .map { CGPoint(x: center.x + $0.x * layoutScale, y: center.y + $0.y * layoutScale) }
     }
 
     /// 겹치는 마커의 그룹을 합치고, 새로 합친 그룹이 있는지 반환합니다.
+    ///
+    /// 지도를 회전하면 마커 사이의 방향이 바뀌므로, 어느 방향에서도 영역이 겹치지 않는 대각선 길이를 기준으로 판정합니다.
     private static func mergeCollisions(
         of points: [CGPoint],
         markerSize: CGSize,
         into disjointSet: inout DisjointSet
     ) -> Bool {
+        let separationDistance = hypot(markerSize.width, markerSize.height)
         let sortedIndices = points.indices.sorted { points[$0].y < points[$1].y }
         var hasMerged = false
 
         for (offset, firstIndex) in sortedIndices.enumerated() {
             for secondIndex in sortedIndices.dropFirst(offset + 1) {
-                if points[secondIndex].y - points[firstIndex].y >= markerSize.height { break }
-                guard abs(points[secondIndex].x - points[firstIndex].x) < markerSize.width else { continue }
+                let deltaX = points[secondIndex].x - points[firstIndex].x
+                let deltaY = points[secondIndex].y - points[firstIndex].y
+                if deltaY >= separationDistance { break }
+                guard hypot(deltaX, deltaY) < separationDistance else { continue }
                 if disjointSet.union(firstIndex, secondIndex) { hasMerged = true }
             }
         }
@@ -165,14 +171,12 @@ enum OverlappingMarkerLayout {
     /// 2~3개의 일반적인 중첩은 작은 원 하나로 처리하고, 과밀 그룹은 여러 원으로 확장합니다.
     private static let firstRingCapacity = 8
 
-    static func offsets(count: Int, markerSize: CGSize, minimumGap: CGFloat) -> [CGPoint] {
+    static func offsets(count: Int, markerSize: CGSize) -> [CGPoint] {
         guard count > 1,
               markerSize.width.isFinite,
               markerSize.height.isFinite,
               markerSize.width > .zero,
-              markerSize.height > .zero,
-              minimumGap.isFinite,
-              minimumGap >= .zero
+              markerSize.height > .zero
         else {
             return count == 1 ? [.zero] : []
         }
@@ -191,7 +195,6 @@ enum OverlappingMarkerLayout {
                 itemCount: itemCount,
                 startAngle: startAngle,
                 markerSize: markerSize,
-                minimumGap: minimumGap,
                 existingOffsets: result
             )
             result.append(contentsOf: offsets(count: itemCount, radius: radius, startAngle: startAngle))
@@ -207,7 +210,6 @@ enum OverlappingMarkerLayout {
         itemCount: Int,
         startAngle: Double,
         markerSize: CGSize,
-        minimumGap: CGFloat,
         existingOffsets: [CGPoint]
     ) -> CGFloat {
         var lowerBound: CGFloat = .zero
@@ -219,8 +221,7 @@ enum OverlappingMarkerLayout {
                 radius: upperBound,
                 startAngle: startAngle
             ),
-            markerSize: markerSize,
-            minimumGap: minimumGap
+            markerSize: markerSize
         ) {
             upperBound *= 2
         }
@@ -228,7 +229,7 @@ enum OverlappingMarkerLayout {
         for _ in 0..<20 {
             let candidate = (lowerBound + upperBound) / 2
             let candidateOffsets = existingOffsets + offsets(count: itemCount, radius: candidate, startAngle: startAngle)
-            if hasCollision(offsets: candidateOffsets, markerSize: markerSize, minimumGap: minimumGap) {
+            if hasCollision(offsets: candidateOffsets, markerSize: markerSize) {
                 lowerBound = candidate
             } else {
                 upperBound = candidate
@@ -247,8 +248,7 @@ enum OverlappingMarkerLayout {
 
     private static func hasCollision(
         offsets: [CGPoint],
-        markerSize: CGSize,
-        minimumGap: CGFloat
+        markerSize: CGSize
     ) -> Bool {
         let frames = offsets.map {
             // NMFMarker의 기본 앵커 (0.5, 1.0)를 기준으로 상호작용 영역을 계산합니다.
@@ -258,7 +258,6 @@ enum OverlappingMarkerLayout {
                 width: markerSize.width,
                 height: markerSize.height
             )
-            .insetBy(dx: -minimumGap / 2, dy: -minimumGap / 2)
         }
 
         for firstIndex in frames.indices {

@@ -248,6 +248,17 @@ struct DefaultQRCodeScanRepositoryTests {
         #expect(Guidance(failure.guidance) == .webView)
     }
 
+    @Test("모노맨션 페이지가 이미지 주소 대신 이미지를 직접 담으면 구조 변경으로 분류한다")
+    func monoMansionInlineImage_isUnexpectedStructure() async throws {
+        let failure = try await failure(for: "https://qr.mono-mansion.com/id") { _ in
+            .http(body: #"<a href="data:image/jpeg;base64,AQID" download>저장</a>"#)
+        }
+
+        #expect(failure.brand == .monoMansion)
+        #expect(failure.reason == .unexpectedStructure)
+        #expect(Guidance(failure.guidance) == .webView)
+    }
+
     @Test("등록되지 않은 호스트는 미지원 브랜드로 분류한다")
     func unknownHost_isUnsupported() async throws {
         let failure = try await failure(for: "https://unsupported.example.com/id") { _ in .http(statusCode: 200) }

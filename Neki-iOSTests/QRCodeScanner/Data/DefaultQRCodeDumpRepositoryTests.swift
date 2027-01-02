@@ -52,6 +52,26 @@ struct DefaultQRCodeDumpRepositoryTests {
         """)
     }
 
+    @Test("이미 받은 HTML은 다시 요청하지 않고 UTF-8로 바꿔 남긴다")
+    func makeHTMLDocument_usesReceivedHTML() throws {
+        let url = try #require(URL(string: "https://example.com/qr"))
+        let provider = RecordingNetworkProvider(data: Data(), response: try makeResponse(url: url, contentType: "text/html"))
+        let received = QRCodeWebDownload(
+            data: Data([0x63, 0x61, 0x66, 0xE9]),
+            sourceURL: try #require(URL(string: "blob:https://example.com/id")),
+            mimeType: "text/html",
+            textEncodingName: "iso-8859-1"
+        )
+
+        let document = try makeRepository(provider: provider).makeHTMLDocument(from: received, sourceURL: url)
+
+        #expect(String(data: document.data, encoding: .utf8) == """
+        <!-- source: https://example.com/qr -->
+        <!-- final: blob:https://example.com/id -->
+        café
+        """)
+    }
+
     @Test("source 주석을 포함한 최종 body가 5MiB를 넘으면 거부한다")
     func prepareHTMLDocument_rejectsBodyOverServerLimit() async throws {
         let url = try #require(URL(string: "https://example.com/qr"))

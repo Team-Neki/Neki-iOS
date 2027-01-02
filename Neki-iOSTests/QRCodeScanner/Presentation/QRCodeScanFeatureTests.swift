@@ -23,6 +23,7 @@ struct QRCodeScanFeatureTests {
     @Test("QR이나 웹뷰로 받은 사진은 줄이기만 하고 올리지 않은 채 넘긴다", arguments: ImageSource.allCases)
     func imageReceived_passesProcessedImageWithoutUploading(source: ImageSource) async throws {
         let qrCodeURL = try #require(URL(string: Self.qrCodeString))
+        let download = try Self.webDownload(data: Self.originalImage, mimeType: "image/jpeg")
         let processedImage = ImageUploadEntity(data: Data([0x01]), format: .jpeg)
         let processInputs = LockIsolated<[Data]>([])
         let passedImageIDs = LockIsolated<[UUID]>([])
@@ -36,6 +37,7 @@ struct QRCodeScanFeatureTests {
             QRCodeScanFeature()
         } withDependencies: {
             $0.qrScannerClient.parse = { _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
+            $0.qrScannerClient.isImage = { _ in true }
             $0.qrScannerClient.processImage = { data in
                 processInputs.withValue { $0.append(data) }
                 return processedImage
@@ -50,7 +52,7 @@ struct QRCodeScanFeatureTests {
         case .qrCode:
             await store.send(.codeScanned("https://life4cut.example/qr")).finish()
         case .webView:
-            await store.send(.webViewImageDownloadResult(.success(Self.originalImage), qrCodeURL: qrCodeURL)).finish()
+            await store.send(.webViewImageDownloadResult(.success(download), qrCodeURL: qrCodeURL)).finish()
         }
 
         #expect(processInputs.value == [Self.originalImage])
@@ -71,11 +73,28 @@ struct QRCodeScanFeatureTests {
         ])
     }
 
-    @Test("이미지 주소를 직접 내려받으려고 막은 페이지 이동은 알리지 않는다")
-    func navigationInterruptedByPolicy_doesNotReport() async throws {
-        let reports = try await reportedFailures(afterWebViewError: NSError(domain: "WebKitErrorDomain", code: 102))
+    @Test("웹뷰에서 받은 데이터가 이미지가 아니면 처리하지 않고 이미지 호스트와 받은 내용을 알린다")
+    func webViewInvalidImage_reportsReceivedData() async throws {
+        let qrCodeURL = try #require(URL(string: Self.qrCodeString))
+        let received = try Self.webDownload(data: Data("<html></html>".utf8), mimeType: "text/html")
+        let reports = LockIsolated<[ReportedFailure]>([])
+        let store = makeStore(reports: reports) {
+            $0.qrScannerClient.isImage = { _ in false }
+            $0.qrScannerClient.processImage = { _ in
+                Issue.record("이미지가 아닌 데이터를 처리했습니다.")
+                throw QRParseError.parsingFailed
+            }
+        }
 
-        #expect(reports.isEmpty)
+        await store.send(.webViewImageDownloadResult(.success(received), qrCodeURL: qrCodeURL)).finish()
+
+        #expect(reports.value == [ReportedFailure(
+            urlString: Self.qrCodeString,
+            reason: .invalidImage,
+            request: .init(stage: .webViewImage, host: "cdn.example.com"),
+            received: received
+        )])
+        #expect(store.isLoading == false)
     }
 
     @Test("웹뷰에서 고른 이미지의 HTTP 오류는 상태 코드와 이미지 호스트를 알린다")
@@ -103,10 +122,11 @@ struct QRCodeScanFeatureTests {
         #expect(imageReports.map(\.request) == [.init(stage: .webViewImage, host: "cdn.example.com")])
     }
 
-    @Test("다른 QR을 읽은 뒤 늦게 온 웹뷰 결과는 웹뷰를 연 QR 주소로 알린다", arguments: [
-        Result<Data, any Error>.failure(QRParseError.parsingFailed), .success(originalImage)
-    ])
-    func lateWebViewResult_reportsOriginalURL(result: Result<Data, any Error>) async throws {
+    @Test("다른 QR을 읽은 뒤 늦게 온 웹뷰 결과는 웹뷰를 연 QR 주소로 알린다", arguments: [true, false])
+    func lateWebViewResult_reportsOriginalURL(isDownloaded: Bool) async throws {
+        let result: Result<QRCodeWebDownload, any Error> = isDownloaded
+            ? .success(try Self.webDownload(data: Self.originalImage, mimeType: "image/jpeg"))
+            : .failure(QRParseError.parsingFailed)
         let firstURL = try #require(URL(string: Self.qrCodeString))
         let reports = LockIsolated<[ReportedFailure]>([])
         let store = makeStore(reports: reports)
@@ -128,8 +148,8 @@ struct QRCodeScanFeatureTests {
         } withDependencies: {
             $0.qrScannerClient.parse = { _ in ParsedQRResult(brand: .life4cut, originalImage: Self.originalImage) }
             $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
-            $0.qrScannerClient.reportFailure = { urlString, reason, request in
-                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
+            $0.qrScannerClient.reportFailure = { urlString, reason, request, received in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request, received: received)) }
             }
         }
 
@@ -148,6 +168,7 @@ private extension QRCodeScanFeatureTests {
         let urlString: String
         let reason: QRParsingFailure.Reason
         let request: QRParsingFailure.FailedRequest?
+        var received: QRCodeWebDownload?
     }
 
     static let qrCodeString = "https://photoism.example/qr"
@@ -165,18 +186,32 @@ private extension QRCodeScanFeatureTests {
     }
 
     /// 모든 QR을 웹뷰로 안내하고 사진 처리에는 실패하는 화면입니다.
-    func makeStore(reports: LockIsolated<[ReportedFailure]>) -> StoreOf<QRCodeScanFeature> {
+    func makeStore(
+        reports: LockIsolated<[ReportedFailure]>,
+        overriding prepareDependencies: @escaping (inout DependencyValues) -> Void = { _ in }
+    ) -> StoreOf<QRCodeScanFeature> {
         Store(initialState: QRCodeScanFeature.State()) {
             QRCodeScanFeature()
         } withDependencies: {
             $0.qrScannerClient.parse = { urlString in
                 throw QRParseError.fallbackToWebView(try #require(URL(string: urlString)))
             }
+            $0.qrScannerClient.isImage = { _ in true }
             $0.qrScannerClient.processImage = { _ in throw QRParseError.parsingFailed }
-            $0.qrScannerClient.reportFailure = { urlString, reason, request in
-                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request)) }
+            $0.qrScannerClient.reportFailure = { urlString, reason, request, received in
+                reports.withValue { $0.append(ReportedFailure(urlString: urlString, reason: reason, request: request, received: received)) }
             }
+            prepareDependencies(&$0)
         }
+    }
+
+    static func webDownload(data: Data, mimeType: String) throws -> QRCodeWebDownload {
+        QRCodeWebDownload(
+            data: data,
+            sourceURL: try #require(URL(string: "https://cdn.example.com/photo")),
+            mimeType: mimeType,
+            textEncodingName: nil
+        )
     }
 
     /// QR로 내려받은 원본 사진입니다.

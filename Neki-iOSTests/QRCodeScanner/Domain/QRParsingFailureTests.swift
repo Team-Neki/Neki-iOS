@@ -31,6 +31,15 @@ struct QRParsingFailureTests {
         #expect(QRParsingFailure.Reason(transportError: CancellationError()) == .cancelled)
     }
 
+    @Test("blob: 주소는 그 데이터를 만든 페이지의 호스트를 남긴다", arguments: [
+        ("blob:https://Qr.example.com/id", "qr.example.com"), ("blob:null/id", nil)
+    ])
+    func failedRequest_readsBlobOrigin(urlString: String, expected: String?) throws {
+        let url = try #require(URL(string: urlString))
+
+        #expect(QRParsingFailure.FailedRequest(stage: .webViewImage, url: url).host == expected)
+    }
+
     @Test("리다이렉트된 뒤 실패하면 실패한 주소의 호스트를 남긴다")
     func failedRequest_prefersFailingURL() throws {
         let requestedURL = try #require(URL(string: "https://api.example.com/id"))

@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import ImageIO
 
 struct DefaultQRCodeScanRepository: QRCodeScanRepository {
     private let strategies: [QRCodeParsingStrategy]
@@ -35,7 +34,7 @@ struct DefaultQRCodeScanRepository: QRCodeScanRepository {
         }
 
         let parsedResult = try await strategy.parse(qrCodeURL)
-        guard isValidImageData(parsedResult.originalImage) else {
+        guard await ImageDataValidator.isImage(parsedResult.originalImage) else {
             throw strategy.failure(
                 .invalidImage,
                 at: .init(stage: .image, url: parsedResult.imageURL),
@@ -52,21 +51,5 @@ private extension DefaultQRCodeScanRepository {
     func strategy(for qrCodeURL: URL) -> QRCodeParsingStrategy? {
         guard let host = qrCodeURL.host() else { return nil }
         return strategies.first { $0.brand.supports(host: host) }
-    }
-
-    func isValidImageData(_ data: Data) -> Bool {
-        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let imageSource = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
-              CGImageSourceGetStatus(imageSource) == .statusComplete,
-              CGImageSourceGetCount(imageSource) > .zero,
-              CGImageSourceGetType(imageSource) != nil
-        else { return false }
-
-        let decodingOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1,
-            kCGImageSourceShouldCacheImmediately: true
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(imageSource, .zero, decodingOptions as CFDictionary) != nil
     }
 }

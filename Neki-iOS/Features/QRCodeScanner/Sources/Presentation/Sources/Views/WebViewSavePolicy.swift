@@ -45,7 +45,8 @@ enum WebViewSavePolicy {
     static func decision(for url: URL, target: Target, isDownload: Bool) -> NavigationDecision {
         switch url.scheme?.lowercased() {
         case "blob":
-            return .save(.blob)
+            // 페이지가 누르자마자 주소를 폐기할 수 있어, 내려받기 링크는 바로 웹뷰에 맡깁니다.
+            return isDownload ? .download : .save(.blob)
         case "data":
             guard target != .subframe || isDownload else { return .allow }
             return isVideo(mimeType: DataURLContent.mimeType(of: url.absoluteString)) ? .cancel : .save(.dataURL)
@@ -55,30 +56,38 @@ enum WebViewSavePolicy {
             if videoExtensions.contains(fileExtension) { return .cancel }
             if isDownload { return .download }
             return target == .newWindow ? .openInCurrentWebView : .allow
-        default:
+        case "about", nil:
             return .allow
+        default:
+            // 다른 앱을 여는 주소는 웹뷰가 열지 못해 페이지 오류가 됩니다.
+            return .cancel
         }
     }
 
     static func decision(for response: URLResponse, isMainFrame: Bool, canShowMIMEType: Bool) -> ResponseDecision {
-        let isFile = canShowMIMEType == false || isAttachment(response)
+        // 페이지 안의 프레임은 광고나 추적용일 수 있어 첨부 파일로 내려 주는 응답만 받습니다.
+        let isFile = isAttachment(response) || (isMainFrame && canShowMIMEType == false)
         if isVideo(response) { return isFile ? .cancel : .allow }
-        // 페이지 안의 프레임은 광고 이미지일 수 있어 파일로 내려 주는 응답만 받습니다.
         let isImagePage = isMainFrame && response.mimeType?.lowercased().hasPrefix("image/") == true
         return isFile || isImagePage ? .download : .allow
     }
 
     /// 네컷 영상은 저장하지 않으므로 실패로도 세지 않습니다.
-    static func isVideo(_ response: URLResponse) -> Bool {
+    ///
+    /// - Parameter suggestedFilename: 링크의 `download` 속성에 적힌 이름처럼 응답에는 없는 파일 이름입니다.
+    static func isVideo(_ response: URLResponse, suggestedFilename: String? = nil) -> Bool {
         if isVideo(mimeType: response.mimeType) { return true }
-        let fileName = response.suggestedFilename ?? response.url?.lastPathComponent ?? ""
-        return videoExtensions.contains((fileName as NSString).pathExtension.lowercased())
+        return [suggestedFilename, response.suggestedFilename]
+            .compactMap { ($0 as NSString?)?.pathExtension.lowercased() }
+            .contains(where: videoExtensions.contains)
     }
 
-    /// 앱이 이동을 막거나 다른 주소로 옮겨 생긴 오류입니다. 페이지를 열지 못한 것이 아닙니다.
+    /// 앱이 이동을 막거나 다른 주소로 옮겼을 때, 또는 웹뷰가 영상을 재생할 때 나는 오류입니다. 페이지를 열지 못한 것이 아닙니다.
     static func isNavigationInterruption(_ error: any Error) -> Bool {
         let nsError = error as NSError
-        return (nsError.domain == "WebKitErrorDomain" && nsError.code == 102)
+        let frameLoadInterrupted = 102
+        let mediaHandledLoad = 204
+        return (nsError.domain == "WebKitErrorDomain" && [frameLoadInterrupted, mediaHandledLoad].contains(nsError.code))
             || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
     }
 }

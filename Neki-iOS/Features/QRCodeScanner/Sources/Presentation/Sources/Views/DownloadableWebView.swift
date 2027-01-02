@@ -42,6 +42,8 @@ struct DownloadableWebView: UIViewRepresentable {
     }
     
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) { coordinator.cancelDownloads() }
 }
 
 
@@ -57,7 +59,7 @@ extension DownloadableWebView {
 
         let parent: DownloadableWebView
         private var pendingDownloads: [WKDownload: PendingDownload] = [:]
-        /// 내려받는 동안 저장 버튼을 다시 눌러도 같은 사진을 두 번 받지 않습니다.
+        /// 저장을 거듭 눌러도 사진을 한 번만 넘깁니다. 결과를 넘기면 웹뷰가 닫히므로 되돌리지 않습니다.
         private var isSaving = false
         
         init(parent: DownloadableWebView) { self.parent = parent }
@@ -75,9 +77,16 @@ private extension DownloadableWebView.Coordinator {
         Task {
             do {
                 switch source {
-                case .blob: complete(with: try await downloadBlob(from: url, in: webView))
-                case .dataURL: complete(with: try await Self.decodeDataURL(url.absoluteString, sourceURL: pageURL))
-                case .image: complete(with: try await downloadImage(from: url))
+                case .blob:
+                    guard let download = try await downloadBlob(from: url, in: webView) else {
+                        isSaving = false
+                        return
+                    }
+                    parent.onDownloadCompleted(download)
+                case .dataURL:
+                    parent.onDownloadCompleted(try await Self.decodeDataURL(url.absoluteString, sourceURL: pageURL))
+                case .image:
+                    parent.onDownloadCompleted(try await downloadImage(from: url))
                 }
             } catch {
                 fail(with: error)
@@ -85,13 +94,8 @@ private extension DownloadableWebView.Coordinator {
         }
     }
 
-    func complete(with download: QRCodeWebDownload) {
-        isSaving = false
-        parent.onDownloadCompleted(download)
-    }
-
     func fail(with error: any Error) {
-        isSaving = false
+        isSaving = true
         Logger.presentation.error("❌ 웹뷰 이미지 저장 실패: \(error.localizedDescription)")
         parent.onError(error)
     }
@@ -108,13 +112,14 @@ private extension DownloadableWebView.Coordinator {
         return QRCodeWebDownload(data: data, response: response, requestedURL: url)
     }
 
-    func downloadBlob(from url: URL, in webView: WKWebView) async throws -> QRCodeWebDownload {
+    /// - Returns: 저장하지 않는 영상이면 `nil`입니다.
+    func downloadBlob(from url: URL, in webView: WKWebView) async throws -> QRCodeWebDownload? {
         let result = try await webView.callAsyncJavaScript(
             Self.blobScript,
             arguments: ["targetUrlArg": url.absoluteString],
             contentWorld: .page
         )
-        guard let dataURLString = result as? String else { throw QRParseError.parsingFailed }
+        guard let dataURLString = result as? String else { return nil }
         return try await Self.decodeDataURL(dataURLString, sourceURL: url)
     }
 
@@ -173,7 +178,12 @@ private extension DownloadableWebView.Coordinator {
         
         const blob = await response.blob();
         
-        // 4. Base64 변환
+        // 4. 영상은 저장하지 않으므로 변환하지 않음
+        if (blob.type.startsWith("video/")) {
+            return null;
+        }
+
+        // 5. Base64 변환
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onloadend = () => resolve(reader.result);
@@ -234,21 +244,17 @@ extension DownloadableWebView.Coordinator: WKNavigationDelegate {
         }
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { start(download) }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
 
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { start(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { handleNavigationError(error) }
     
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { handleNavigationError(error) }
 
-    private func start(_ download: WKDownload) {
-        isSaving = true
-        download.delegate = self
-    }
-
     private func handleNavigationError(_ error: any Error) {
-        guard WebViewSavePolicy.isNavigationInterruption(error) == false else { return }
+        // 저장하는 중이면 저장 결과로 판단합니다.
+        guard isSaving == false, WebViewSavePolicy.isNavigationInterruption(error) == false else { return }
         parent.onError(error)
     }
 }
@@ -262,16 +268,19 @@ extension DownloadableWebView.Coordinator: WKDownloadDelegate {
         decideDestinationUsing response: URLResponse,
         suggestedFilename: String
     ) async -> URL? {
+        // 영상을 받는 동안 누른 사진을 놓치지 않도록, 사진일 수 있는 응답이 온 뒤에야 저장 중으로 봅니다.
+        guard isSaving == false,
+              WebViewSavePolicy.isVideo(response, suggestedFilename: suggestedFilename) == false
+        else {
+            abandon(download)
+            return nil
+        }
         if let error = Self.httpError(in: response, requesting: download.originalRequest?.url) {
             abandon(download)
             fail(with: error)
             return nil
         }
-        guard WebViewSavePolicy.isVideo(response) == false else {
-            abandon(download)
-            isSaving = false
-            return nil
-        }
+        isSaving = true
         let fileURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         pendingDownloads[download] = PendingDownload(fileURL: fileURL, response: response)
         return fileURL
@@ -283,7 +292,7 @@ extension DownloadableWebView.Coordinator: WKDownloadDelegate {
         Task {
             do {
                 let data = try await Self.takeFile(at: pending.fileURL)
-                complete(with: QRCodeWebDownload(data: data, response: pending.response, requestedURL: requestedURL))
+                parent.onDownloadCompleted(QRCodeWebDownload(data: data, response: pending.response, requestedURL: requestedURL))
             } catch {
                 fail(with: error)
             }
@@ -293,9 +302,25 @@ extension DownloadableWebView.Coordinator: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         if let pending = pendingDownloads.removeValue(forKey: download) {
             try? FileManager.default.removeItem(at: pending.fileURL)
+        } else if isSaving {
+            // 응답을 받기 전에 실패했고 다른 사진을 저장하고 있습니다.
+            return
         }
         let url = download.originalRequest?.url ?? parent.url
         fail(with: WebViewImageDownloadError(url: url, cause: .transport(error)))
+    }
+
+    /// 웹뷰를 닫으면 받던 파일을 남기지 않습니다. 사용자가 닫은 것이므로 실패로 세지 않습니다.
+    func cancelDownloads() {
+        let downloads = pendingDownloads
+        pendingDownloads.removeAll()
+        for (download, pending) in downloads {
+            abandon(download)
+            Task {
+                _ = await download.cancel()
+                try? FileManager.default.removeItem(at: pending.fileURL)
+            }
+        }
     }
 
     /// 받지 않기로 한 내려받기가 취소되며 내는 오류는 실패로 세지 않습니다.

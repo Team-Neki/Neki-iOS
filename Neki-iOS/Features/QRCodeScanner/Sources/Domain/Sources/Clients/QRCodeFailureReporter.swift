@@ -120,8 +120,8 @@ private extension QRCodeFailureReporter {
     func uploadDump(sourceURL: URL, received: QRCodeWebDownload?) async -> Bool {
         let document: QRCodeDumpDocument
         do {
-            if let received, received.isHTML {
-                document = try dumpRepository.makeHTMLDocument(from: received, sourceURL: sourceURL)
+            if let receivedDocument = makeDocument(from: received, sourceURL: sourceURL) {
+                document = receivedDocument
             } else {
                 document = try await dumpRepository.prepareHTMLDocument(from: sourceURL)
             }
@@ -145,6 +145,17 @@ private extension QRCodeFailureReporter {
         } catch {
             logDumpFailure(error, stage: "upload", sourceURL: sourceURL)
             return false
+        }
+    }
+
+    /// 받은 내용이 HTML이 아니거나 문서로 만들 수 없으면 `nil`입니다. 이때는 QR 페이지라도 남깁니다.
+    func makeDocument(from received: QRCodeWebDownload?, sourceURL: URL) -> QRCodeDumpDocument? {
+        guard let received, received.isHTML else { return nil }
+        do {
+            return try dumpRepository.makeHTMLDocument(from: received, sourceURL: sourceURL)
+        } catch {
+            logDumpFailure(error, stage: "received", sourceURL: sourceURL)
+            return nil
         }
     }
 

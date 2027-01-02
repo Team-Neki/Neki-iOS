@@ -101,11 +101,19 @@ private extension QRParsingFailure.Reason {
 
 extension QRParsingFailure.FailedRequest {
     init(stage: Stage, url: URL?) {
-        self.init(stage: stage, host: url?.host()?.lowercased())
+        self.init(stage: stage, host: url?.originHost?.lowercased())
     }
 
     /// 리다이렉트된 뒤 실패했다면 처음 요청한 주소가 아니라 실패한 주소를 남깁니다.
     init(stage: Stage, url: URL?, transportError: any Error) {
         self.init(stage: stage, url: (transportError as? URLError)?.failingURL ?? url)
+    }
+}
+
+private extension URL {
+    /// `blob:https://host/id`는 안쪽 주소에 호스트가 있습니다.
+    var originHost: String? {
+        guard scheme?.lowercased() == "blob" else { return host() }
+        return URL(string: String(absoluteString.dropFirst("blob:".count)))?.host()
     }
 }

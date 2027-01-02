@@ -129,8 +129,8 @@ struct QRCodeScannerView: View {
             Color.white.ignoresSafeArea()
             
             VStack {
-                DownloadableWebView(url: url) { data in
-                    store.send(.webViewImageDownloadResult(.success(data), qrCodeURL: url))
+                DownloadableWebView(url: url) { download in
+                    store.send(.webViewImageDownloadResult(.success(download), qrCodeURL: url))
                 } onError: { error in
                     store.send(.webViewImageDownloadResult(.failure(error), qrCodeURL: url))
                 }

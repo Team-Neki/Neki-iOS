@@ -28,12 +28,9 @@ struct DownloadableWebViewTests {
         ))
     }
 
-    @Test("blob: 주소의 HTML도 막지 않고 받아 원인을 구분할 수 있게 한다")
-    func blobHTML_isReceived() async throws {
-        let page = try await Page(body: """
-        <a id="save" download>저장</a>
-        <script>save.href = URL.createObjectURL(new Blob(['<p>error</p>'], { type: 'text/html' }));</script>
-        """)
+    @Test("blob: 주소의 HTML도 막지 않고 받아 원인을 구분할 수 있게 한다", arguments: ["", "download"])
+    func blobHTML_isReceived(attribute: String) async throws {
+        let page = try await Page(body: Self.blobLink(id: "save", attribute: attribute, content: "<p>error</p>", mimeType: "text/html"))
 
         let download = try #require(try await page.clickSave().first?.get())
 
@@ -42,13 +39,50 @@ struct DownloadableWebViewTests {
         #expect(QRParsingFailure.FailedRequest(stage: .webViewImage, url: download.sourceURL).host == Page.url.host())
     }
 
-    @Test("내려받는 동안 저장을 다시 눌러도 한 번만 받는다")
-    func repeatedSave_isReceivedOnce() async throws {
-        let page = try await Page(body: #"<a id="save" href="data:image/png;base64,AQID">저장</a>"#)
+    @Test("페이지가 누르자마자 폐기한 blob: 주소도 받는다")
+    func revokedBlob_isReceived() async throws {
+        let page = try await Page(body: Self.blobLink(id: "save", attribute: "download", content: "photo", mimeType: "image/png"))
 
-        let results = try await page.clickSave(count: 2)
+        let download = try #require(try await page.run("save.click(); URL.revokeObjectURL(save.href)").first?.get())
+
+        #expect(download.data == Data("photo".utf8))
+    }
+
+    @Test("영상은 실패로 알리지 않고, 이어서 누른 사진은 받는다", arguments: [
+        ("", "video/mp4"), ("download", "video/mp4"), (#"download="movie.mp4""#, "application/octet-stream")
+    ])
+    func video_isIgnoredAndDoesNotBlockPhoto(attribute: String, mimeType: String) async throws {
+        let page = try await Page(body: Self.blobLink(id: "video", attribute: attribute, content: "video", mimeType: mimeType)
+            + Self.blobLink(id: "save", attribute: "download", content: "photo", mimeType: "image/png"))
+
+        try await page.evaluate("video.click()")
+        try await Task.sleep(for: .milliseconds(300))
+        let results = try await page.clickSave()
+
+        #expect(try results.map { try $0.get().data } == [Data("photo".utf8)])
+    }
+
+    @Test("저장을 거듭 눌러도 한 번만 받는다", arguments: [
+        #"<a id="save" href="data:image/png;base64,AQID">저장</a>"#,
+        blobLink(id: "save", attribute: "download", content: "photo", mimeType: "image/png")
+    ])
+    func repeatedSave_isReceivedOnce(body: String) async throws {
+        let page = try await Page(body: body)
+
+        let results = try await page.run("save.click(); save.click()")
 
         #expect(results.count == 1)
+    }
+
+    @Test("다른 앱을 여는 링크는 웹뷰를 닫거나 알리지 않는다", arguments: ["", "target=_blank"])
+    func customScheme_isIgnored(attribute: String) async throws {
+        let page = try await Page(body: #"<a id="app" \#(attribute) href="itms-apps://app">앱</a><a id="save" href="data:image/png;base64,AQID">저장</a>"#)
+
+        try await page.evaluate("app.click()")
+        try await Task.sleep(for: .milliseconds(300))
+        let results = try await page.clickSave()
+
+        #expect(try results.map { try $0.get().mimeType } == ["image/png"])
     }
 }
 
@@ -56,6 +90,13 @@ struct DownloadableWebViewTests {
 // MARK: - Helpers
 
 private extension DownloadableWebViewTests {
+    nonisolated static func blobLink(id: String, attribute: String, content: String, mimeType: String) -> String {
+        """
+        <a id="\(id)" \(attribute)>저장</a>
+        <script>\(id).href = URL.createObjectURL(new Blob(['\(content)'], { type: '\(mimeType)' }));</script>
+        """
+    }
+
     @MainActor
     final class Page {
         static let url = URL(string: "https://photoism.example/qr")!
@@ -78,13 +119,17 @@ private extension DownloadableWebViewTests {
             }
         }
 
-        /// 저장 링크를 누르고 결과가 더 오지 않을 때까지 기다립니다.
-        func clickSave(count: Int = 1) async throws -> [Result<QRCodeWebDownload, any Error>] {
-            _ = try await webView.evaluateJavaScript("for (let i = 0; i < \(count); i++) document.getElementById('save').click(); 0")
+        func clickSave() async throws -> [Result<QRCodeWebDownload, any Error>] { try await run("save.click()") }
+
+        /// 스크립트를 실행하고 결과가 더 오지 않을 때까지 기다립니다.
+        func run(_ script: String) async throws -> [Result<QRCodeWebDownload, any Error>] {
+            try await evaluate(script)
             try await waitUntil { [results] in results.value.isEmpty == false }
             try await Task.sleep(for: .milliseconds(300))
             return results.value
         }
+
+        func evaluate(_ script: String) async throws { _ = try await webView.evaluateJavaScript("\(script); 0") }
 
         private func waitUntil(_ condition: () async throws -> Bool) async throws {
             for _ in 0..<500 {

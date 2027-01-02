@@ -266,6 +266,23 @@ struct QRCodeScannerClientTests {
         #expect(await dumpRepository.uploadedDocuments.contains { $0.data == received.data } == received.isHTML)
     }
 
+    @Test("받은 HTML로 문서를 만들 수 없으면 QR 페이지라도 남긴다")
+    func reportFailure_fallsBackToPageDump() async throws {
+        let dumpRepository = RecordingDumpRepository(rejectsReceivedHTML: true)
+        let client = makeClient(scanRepository: SupportedScanRepository(), dumpRepository: dumpRepository)
+        let received = QRCodeWebDownload(
+            data: Data("received".utf8),
+            sourceURL: try #require(URL(string: "https://cdn.example.com/photo")),
+            mimeType: "text/html",
+            textEncodingName: "unknown"
+        )
+
+        await client.reportFailure("https://supported.example.com/qr", .invalidImage, nil, received)
+
+        #expect(await dumpRepository.waitForUploadCount(1))
+        #expect(await dumpRepository.fetchCount == 1)
+    }
+
     @Test("같은 상태 코드라도 실패한 요청이 다르면 따로 알린다")
     func parseSupportedBrandFailure_distinguishesFailedRequest() async {
         let reportRepository = RecordingReportRepository()
@@ -593,6 +610,7 @@ private actor InMemoryHistoryRepository: QRCodeFailureReportHistoryRepository {
 
 private actor RecordingDumpRepository: QRCodeDumpRepository {
     private let operationDelay: Duration?
+    private let rejectsReceivedHTML: Bool
     private var preparationFailureCount: Int
     private(set) var fetchCount = 0
     private(set) var ticketCount = 0
@@ -602,7 +620,8 @@ private actor RecordingDumpRepository: QRCodeDumpRepository {
     private(set) var uploadedDocuments: [QRCodeDumpDocument] = []
     private var concurrentOperationCount = 0
 
-    init(operationDelay: Duration? = nil, preparationFailureCount: Int = 0) {
+    init(operationDelay: Duration? = nil, preparationFailureCount: Int = 0, rejectsReceivedHTML: Bool = false) {
+        self.rejectsReceivedHTML = rejectsReceivedHTML
         self.operationDelay = operationDelay
         self.preparationFailureCount = preparationFailureCount
     }
@@ -623,7 +642,8 @@ private actor RecordingDumpRepository: QRCodeDumpRepository {
     }
 
     nonisolated func makeHTMLDocument(from received: QRCodeWebDownload, sourceURL: URL) throws -> QRCodeDumpDocument {
-        QRCodeDumpDocument(data: received.data)
+        guard rejectsReceivedHTML == false else { throw TestError.preparationFailed }
+        return QRCodeDumpDocument(data: received.data)
     }
 
     func issueUploadTicket() async throws -> QRCodeDumpUploadTicket {

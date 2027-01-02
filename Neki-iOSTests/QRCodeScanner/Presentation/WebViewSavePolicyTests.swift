@@ -15,7 +15,8 @@ struct WebViewSavePolicyTests {
     typealias ResponseDecision = WebViewSavePolicy.ResponseDecision
 
     @Test("저장 방식에 맞게 이동을 처리한다", arguments: [
-        ("blob:https://example.com/id", Target.mainFrame, true, NavigationDecision.save(.blob)),
+        ("blob:https://example.com/id", Target.mainFrame, false, NavigationDecision.save(.blob)),
+        ("blob:https://example.com/id", .mainFrame, true, .download),
         ("data:image/png;base64,AQ==", .mainFrame, false, .save(.dataURL)),
         ("data:image/png;base64,AQ==", .newWindow, false, .save(.dataURL)),
         ("data:image/png;base64,AQ==", .subframe, false, .allow),
@@ -26,7 +27,9 @@ struct WebViewSavePolicyTests {
         ("https://example.com/photo", .newWindow, false, .openInCurrentWebView),
         ("https://example.com/photo", .mainFrame, false, .allow),
         ("https://example.com/ad", .subframe, false, .allow),
-        ("instagram://user", .newWindow, false, .allow)
+        ("about:blank", .subframe, false, .allow),
+        ("instagram://user", .newWindow, false, .cancel),
+        ("itms-apps://app", .mainFrame, false, .cancel)
     ])
     func navigation_isDecided(urlString: String, target: Target, isDownload: Bool, expected: NavigationDecision) throws {
         let url = try #require(URL(string: urlString))
@@ -49,6 +52,7 @@ struct WebViewSavePolicyTests {
         ResponseSample(mimeType: "image/jpeg", isMainFrame: false, expected: .allow),
         ResponseSample(mimeType: "image/jpeg", disposition: "attachment; filename=a.jpg", isMainFrame: false, expected: .download),
         ResponseSample(mimeType: "application/octet-stream", canShowMIMEType: false, expected: .download),
+        ResponseSample(mimeType: "application/octet-stream", isMainFrame: false, canShowMIMEType: false, expected: .allow),
         ResponseSample(mimeType: "video/mp4", expected: .allow),
         ResponseSample(mimeType: "video/mp4", disposition: "attachment", expected: .cancel),
         ResponseSample(mimeType: "application/octet-stream", path: "movie.mp4", canShowMIMEType: false, expected: .cancel)
@@ -69,6 +73,7 @@ struct WebViewSavePolicyTests {
     @Test("앱이 막거나 옮긴 이동만 오류로 세지 않는다")
     func navigationInterruption_isDistinguished() {
         #expect(WebViewSavePolicy.isNavigationInterruption(NSError(domain: "WebKitErrorDomain", code: 102)))
+        #expect(WebViewSavePolicy.isNavigationInterruption(NSError(domain: "WebKitErrorDomain", code: 204)))
         #expect(WebViewSavePolicy.isNavigationInterruption(URLError(.cancelled)))
         #expect(WebViewSavePolicy.isNavigationInterruption(URLError(.cannotFindHost)) == false)
     }

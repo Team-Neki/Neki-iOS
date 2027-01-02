@@ -29,6 +29,13 @@ struct DataURLContentTests {
         #expect(content.textEncodingName == "utf-8")
     }
 
+    @Test("퍼센트 인코딩된 이미지는 글자로 바꾸지 않고 바이트 그대로 읽는다")
+    func percentEncodedBytes_areDecoded() throws {
+        let content = try #require(DataURLContent("data:image/png,%89PNG%0D%0A%1a%0A"))
+
+        #expect(content.data == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+    }
+
     @Test("형식이 없으면 글로 본다")
     func missingMIMEType_isPlainText() {
         #expect(DataURLContent("data:,a")?.mimeType == "text/plain")

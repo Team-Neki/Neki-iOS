@@ -17,7 +17,6 @@ enum WebViewSavePolicy {
 
     /// 앱이 직접 데이터를 꺼내거나 내려받는 주소입니다.
     enum Source: Equatable {
-        case blob
         case dataURL
         case image
     }
@@ -45,8 +44,8 @@ enum WebViewSavePolicy {
     static func decision(for url: URL, target: Target, isDownload: Bool) -> NavigationDecision {
         switch url.scheme?.lowercased() {
         case "blob":
-            // 페이지가 누르자마자 주소를 폐기할 수 있어, 내려받기 링크는 바로 웹뷰에 맡깁니다.
-            return isDownload ? .download : .save(.blob)
+            // 페이지가 누르자마자 주소를 폐기할 수 있어 바로 웹뷰에 맡깁니다.
+            return .download
         case "data":
             guard target != .subframe || isDownload else { return .allow }
             return isVideo(mimeType: DataURLContent.mimeType(of: url.absoluteString)) ? .cancel : .save(.dataURL)

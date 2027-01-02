@@ -15,7 +15,7 @@ struct WebViewSavePolicyTests {
     typealias ResponseDecision = WebViewSavePolicy.ResponseDecision
 
     @Test("저장 방식에 맞게 이동을 처리한다", arguments: [
-        ("blob:https://example.com/id", Target.mainFrame, false, NavigationDecision.save(.blob)),
+        ("blob:https://example.com/id", Target.mainFrame, false, NavigationDecision.download),
         ("blob:https://example.com/id", .mainFrame, true, .download),
         ("data:image/png;base64,AQ==", .mainFrame, false, .save(.dataURL)),
         ("data:image/png;base64,AQ==", .newWindow, false, .save(.dataURL)),

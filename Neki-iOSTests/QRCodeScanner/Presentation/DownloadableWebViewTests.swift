@@ -28,7 +28,7 @@ struct DownloadableWebViewTests {
         ))
     }
 
-    @Test("blob: 주소의 HTML도 막지 않고 받아 원인을 구분할 수 있게 한다", arguments: ["", "download"])
+    @Test("blob: 주소의 HTML도 막지 않고 받아 원인을 구분할 수 있게 한다", arguments: ["", "download", "target=_blank"])
     func blobHTML_isReceived(attribute: String) async throws {
         let page = try await Page(body: Self.blobLink(id: "save", attribute: attribute, content: "<p>error</p>", mimeType: "text/html"))
 
@@ -60,6 +60,37 @@ struct DownloadableWebViewTests {
         let results = try await page.clickSave()
 
         #expect(try results.map { try $0.get().data } == [Data("photo".utf8)])
+    }
+
+    @Test("영상을 받는 동안 누른 사진도 받는다", arguments: ["", "download"])
+    func photoDuringVideo_isReceived(attribute: String) async throws {
+        let page = try await Page(body: Self.blobLink(id: "video", attribute: attribute, content: "video", mimeType: "video/mp4")
+            + Self.blobLink(id: "save", attribute: attribute, content: "photo", mimeType: "image/png"))
+
+        try await page.evaluate("video.click(); setTimeout(() => save.click(), 0)")
+        let results = try await page.waitForResults()
+
+        #expect(try results.map { try $0.get().data } == [Data("photo".utf8)])
+    }
+
+    @Test("스크립트로 연 blob: 주소도 받는다")
+    func scriptedBlob_isReceived() async throws {
+        let page = try await Page(body: Self.blobLink(id: "save", attribute: "", content: "photo", mimeType: "image/png"))
+
+        let results = try await page.run("location.href = save.href")
+
+        #expect(try results.map { try $0.get().data } == [Data("photo".utf8)])
+    }
+
+    @Test("저장하는 중에 웹뷰를 닫으면 결과를 넘기지 않는다")
+    func closedWhileSaving_isIgnored() async throws {
+        let page = try await Page(body: #"<a id="save">저장</a>"#)
+
+        try await page.evaluate("save.href = 'data:image/png;base64,' + 'A'.repeat(8000000); save.click()")
+        page.close()
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(page.receivedCount == 0)
     }
 
     @Test("저장을 거듭 눌러도 한 번만 받는다", arguments: [
@@ -124,10 +155,18 @@ private extension DownloadableWebViewTests {
         /// 스크립트를 실행하고 결과가 더 오지 않을 때까지 기다립니다.
         func run(_ script: String) async throws -> [Result<QRCodeWebDownload, any Error>] {
             try await evaluate(script)
+            return try await waitForResults()
+        }
+
+        func waitForResults() async throws -> [Result<QRCodeWebDownload, any Error>] {
             try await waitUntil { [results] in results.value.isEmpty == false }
             try await Task.sleep(for: .milliseconds(300))
             return results.value
         }
+
+        var receivedCount: Int { results.value.count }
+
+        func close() { DownloadableWebView.dismantleUIView(webView, coordinator: coordinator) }
 
         func evaluate(_ script: String) async throws { _ = try await webView.evaluateJavaScript("\(script); 0") }
 

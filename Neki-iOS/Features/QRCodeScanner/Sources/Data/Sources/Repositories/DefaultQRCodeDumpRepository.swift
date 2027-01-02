@@ -22,22 +22,22 @@ struct DefaultQRCodeDumpRepository: QRCodeDumpRepository {
               Self.isAllowedNetworkURL(finalURL)
         else { throw QRCodeDumpError.invalidRedirectURL }
 
-        let comments = Self.comments(sourceURL: sourceURL, finalURL: finalURL)
-        let commentData = Data(comments.utf8)
-        let maximumBodySize = Int(QRCodeDumpDownloadEndpoint.maximumBodySize)
-        guard commentData.count < maximumBodySize else { throw QRCodeDumpError.responseTooLarge }
-
-        let availableHTMLSize = maximumBodySize - commentData.count
-        let htmlData = try Self.utf8Data(
-            from: data,
+        return try Self.document(
+            html: data,
             encodingName: response.textEncodingName,
-            maximumSize: availableHTMLSize
+            sourceURL: sourceURL,
+            finalURL: finalURL
         )
-        var uploadData = commentData
-        uploadData.append(htmlData)
-        guard uploadData.count <= maximumBodySize else { throw QRCodeDumpError.responseTooLarge }
+    }
 
-        return QRCodeDumpDocument(data: uploadData)
+    func makeHTMLDocument(from received: QRCodeWebDownload, sourceURL: URL) throws -> QRCodeDumpDocument {
+        guard received.data.isEmpty == false else { throw QRCodeDumpError.invalidResponse }
+        return try Self.document(
+            html: received.data,
+            encodingName: received.textEncodingName,
+            sourceURL: sourceURL,
+            finalURL: received.sourceURL
+        )
     }
 
     func issueUploadTicket() async throws -> QRCodeDumpUploadTicket {
@@ -70,6 +70,25 @@ struct DefaultQRCodeDumpRepository: QRCodeDumpRepository {
 }
 
 private extension DefaultQRCodeDumpRepository {
+    static func document(html: Data, encodingName: String?, sourceURL: URL, finalURL: URL) throws -> QRCodeDumpDocument {
+        let comments = Self.comments(sourceURL: sourceURL, finalURL: finalURL)
+        let commentData = Data(comments.utf8)
+        let maximumBodySize = Int(QRCodeDumpDownloadEndpoint.maximumBodySize)
+        guard commentData.count < maximumBodySize else { throw QRCodeDumpError.responseTooLarge }
+
+        let availableHTMLSize = maximumBodySize - commentData.count
+        let htmlData = try utf8Data(
+            from: html,
+            encodingName: encodingName,
+            maximumSize: availableHTMLSize
+        )
+        var uploadData = commentData
+        uploadData.append(htmlData)
+        guard uploadData.count <= maximumBodySize else { throw QRCodeDumpError.responseTooLarge }
+
+        return QRCodeDumpDocument(data: uploadData)
+    }
+
     static func comments(sourceURL: URL, finalURL: URL) -> String {
         var comments = "<!-- source: \(sourceURL.absoluteString) -->\n"
         if finalURL != sourceURL {

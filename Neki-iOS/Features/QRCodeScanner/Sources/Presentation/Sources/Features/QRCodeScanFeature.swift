@@ -167,7 +167,7 @@ struct QRCodeScanFeature {
         at request: QRParsingFailure.FailedRequest? = nil,
         qrCodeString: String
     ) -> Effect<Action> {
-        .run { _ in await qrScannerClient.reportFailure(qrCodeString, reason, request) }
+        .run { _ in await qrScannerClient.reportFailure(qrCodeString, reason, request, nil) }
     }
     
     /// 웹뷰 오류를 실패 원인으로 바꿔 알립니다. 알릴 원인인지는 알림 정책이 정합니다.
